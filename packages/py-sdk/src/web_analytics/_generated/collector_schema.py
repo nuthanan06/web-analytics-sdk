@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal, TypeAlias
+from typing import Any, Literal, NotRequired, TypeAlias
 
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import TypedDict
 
 from . import envelope_schema
 
 CollectorContract: TypeAlias = Any
 """
-Collector contract v1: the body of POST {endpoint}/v1/batch and its 200 response. Within v1 the collector may add response fields; senders ignore fields they don't know.
+Collector contract v1: the body of POST {endpoint}/v1/batch and its 200 response. Within v1 each side may add optional fields, and the other side ignores fields it doesn't know.
 """
 
 
 RejectionReason: TypeAlias = Literal[
     'bad_envelope', 'bad_timestamp', 'personal_data', 'unknown_event', 'bad_property'
 ]
+"""
+Why an event was rejected. Senders must treat a reason they don't know like any other rejection: drop the event, and log it in debug mode.
+"""
 
 
 class Rejection(TypedDict):
@@ -57,7 +60,7 @@ class Batch(TypedDict, closed=True):
 
     sent_at: str
     """
-    The sender's clock at send time, so the collector can correct for clock skew.
+    The sender's clock at send time, so the collector can correct for clock skew: corrected timestamp = received_at - (sent_at - timestamp).
     """
     events_dropped: NotRequired[int]
     """

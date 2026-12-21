@@ -21,7 +21,7 @@ class Viewport(BaseModel):
     """
 
     model_config = ConfigDict(
-        extra='forbid',
+        extra='ignore',
     )
     width: Annotated[int, Field(ge=0)]
     height: Annotated[int, Field(ge=0)]
@@ -33,7 +33,7 @@ class Traits(BaseModel):
     """
 
     model_config = ConfigDict(
-        extra='forbid',
+        extra='ignore',
     )
     role: Annotated[str | None, Field(max_length=64, min_length=1)] = None
 
@@ -58,7 +58,7 @@ class Context(BaseModel):
     """
 
     model_config = ConfigDict(
-        extra='forbid',
+        extra='ignore',
     )
     sdk_version: Annotated[str, Field(max_length=32, min_length=1)]
     """
@@ -98,11 +98,11 @@ class Properties(
 
 class Envelope(BaseModel):
     """
-    One analytics event, version 1. Every event from every app has these fields; only `properties` changes from event to event. The SDKs fill every field except `received_at`, which the collector sets on arrival.
+    One analytics event, version 1. Every event from every app has these fields; only `properties` changes from event to event. The SDKs fill every field except `received_at`, which the collector sets on arrival. Senders send only the fields defined here. Within v1, receivers ignore fields they don't know instead of rejecting the event, so a newer SDK can add an optional field without its events being lost at an older collector.
     """
 
     model_config = ConfigDict(
-        extra='forbid',
+        extra='ignore',
     )
     event_id: UUID
     """
@@ -140,7 +140,7 @@ class Envelope(BaseModel):
     """
     timestamp: AwareDatetime
     """
-    When the event happened, on the sender's clock. ISO 8601 with a time zone.
+    When the event happened, on the sender's clock. ISO 8601 with a time zone. Never rejected for clock skew: the collector may correct it using the batch's sent_at.
     """
     received_at: AwareDatetime | None = None
     """

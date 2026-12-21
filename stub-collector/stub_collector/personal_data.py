@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-RULES_PATH = Path(__file__).resolve().parents[2] / "schema" / "personal-data.json"
+# A copy of schema/personal-data.json, written by scripts/generate.mjs.
+RULES_PATH = Path(__file__).resolve().parent / "generated" / "personal-data.json"
 
 
 @dataclass(frozen=True)

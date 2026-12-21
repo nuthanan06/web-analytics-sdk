@@ -4,17 +4,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
 
-from .generated.envelope_schema import Envelope
+from .generated.envelope_schema import Context, Envelope, Traits, Viewport
 from .personal_data import PersonalDataRules
 
 MAX_EVENT_BYTES = 32 * 1024
-# An event can't happen after the batch carrying it was sent; allow for rounding.
-SENT_AT_TOLERANCE = timedelta(seconds=1)
 
 # When one event breaks several rules, report the most basic problem first.
 _REASON_BY_FIELD = {"timestamp": "bad_timestamp", "properties": "bad_property"}
@@ -40,7 +37,6 @@ class Accepted:
 def judge(
     raw: Any,
     *,
-    sent_at: datetime,
     rules: PersonalDataRules,
     known_events: frozenset[str] | None,
 ) -> Accepted | Rejected:
@@ -52,16 +48,15 @@ def judge(
 
     encoded = json.dumps(raw, separators=(",", ":")).encode()
     if len(encoded) > MAX_EVENT_BYTES:
-        return Rejected(event_id, "bad_envelope", f"event is {len(encoded)} bytes; the limit is {MAX_EVENT_BYTES}")
+        return Rejected(
+            event_id, "bad_envelope", f"event is {len(encoded)} bytes; the limit is {MAX_EVENT_BYTES}"
+        )
 
     try:
         # Strict JSON mode: no coercion, so a unix-number timestamp or a numeric user_id is an error.
         envelope = Envelope.model_validate_json(encoded, strict=True)
     except ValidationError as error:
         return _rejection_from(error, event_id)
-
-    if envelope.timestamp > sent_at + SENT_AT_TOLERANCE:
-        return Rejected(event_id, "bad_timestamp", "timestamp is later than the batch's sent_at")
 
     found = rules.find_in_event(raw)
     if found:
@@ -70,7 +65,22 @@ def judge(
     if known_events is not None and envelope.name not in known_events:
         return Rejected(event_id, "unknown_event", f"{envelope.name} is not in the tracking plan")
 
-    return Accepted(str(envelope.event_id), raw)
+    return Accepted(str(envelope.event_id), _known_fields_only(raw))
+
+
+def _known_fields_only(raw: dict[str, Any]) -> dict[str, Any]:
+    """Drop fields v1 doesn't define, so nothing unchecked (personal data included) is stored.
+
+    The event is otherwise stored exactly as sent: property values and timestamps keep their
+    original form instead of Pydantic's re-serialization.
+    """
+    event = {key: value for key, value in raw.items() if key in Envelope.model_fields}
+    context = {key: value for key, value in raw["context"].items() if key in Context.model_fields}
+    for key, model in (("viewport", Viewport), ("traits", Traits)):
+        if isinstance(context.get(key), dict):
+            context[key] = {k: v for k, v in context[key].items() if k in model.model_fields}
+    event["context"] = context
+    return event
 
 
 def _rejection_from(error: ValidationError, event_id: str | None) -> Rejected:

@@ -4,12 +4,14 @@ The public API (Analytics, track, flush) arrives in later steps. For now this ex
 contract types generated from schema/.
 """
 
+from typing import Literal
+
 from ._generated.collector_schema import Batch, BatchResponse, Rejection, RejectionReason
 from ._generated.envelope_schema import Context, Envelope, Properties, PropertyValue, Traits, Viewport
 
 __version__ = "0.0.0"
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION: Literal[1] = 1
 """The envelope version this SDK sends."""
 
 __all__ = [

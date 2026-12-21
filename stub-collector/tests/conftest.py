@@ -10,7 +10,6 @@ import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
-
 from stub_collector import StubConfig, create_app
 
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "schema"
@@ -63,7 +62,7 @@ def make_event(**overrides: Any) -> dict[str, Any]:
     return event
 
 
-def make_batch(events: list[Any], **overrides: Any) -> dict[str, Any]:
+def make_batch(events: Any, **overrides: Any) -> dict[str, Any]:
     return {"sent_at": SENT_AT, "events_dropped": 0, "events": events, **overrides}
 
 
@@ -91,7 +90,9 @@ def post_batch(client: TestClient) -> Callable[..., Any]:
     def post(body: Any, *, key: str | None = WRITE_KEY, **kwargs: Any) -> Any:
         headers = {"X-Write-Key": key} if key else {}
         if isinstance(body, (bytes, str)):
-            return client.post("/v1/batch", content=body, headers={**headers, "Content-Type": "application/json"}, **kwargs)
+            return client.post(
+                "/v1/batch", content=body, headers={**headers, "Content-Type": "application/json"}, **kwargs
+            )
         return client.post("/v1/batch", json=body, headers=headers, **kwargs)
 
     return post

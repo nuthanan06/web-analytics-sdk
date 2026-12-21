@@ -8,6 +8,8 @@
  */
 export type PropertyValue = string | number | boolean | null;
 /**
+ * Why an event was rejected. Senders must treat a reason they don't know like any other rejection: drop the event, and log it in debug mode.
+ *
  * This interface was referenced by `CollectorContract`'s JSON-Schema
  * via the `definition` "RejectionReason".
  */
@@ -22,7 +24,7 @@ export type RejectionReason =
  */
 export interface Batch {
   /**
-   * The sender's clock at send time, so the collector can correct for clock skew.
+   * The sender's clock at send time, so the collector can correct for clock skew: corrected timestamp = received_at - (sent_at - timestamp).
    */
   sent_at: string;
   /**
@@ -35,7 +37,7 @@ export interface Batch {
   events: Envelope[];
 }
 /**
- * One analytics event, version 1. Every event from every app has these fields; only `properties` changes from event to event. The SDKs fill every field except `received_at`, which the collector sets on arrival.
+ * One analytics event, version 1. Every event from every app has these fields; only `properties` changes from event to event. The SDKs fill every field except `received_at`, which the collector sets on arrival. Senders send only the fields defined here. Within v1, receivers ignore fields they don't know instead of rejecting the event, so a newer SDK can add an optional field without its events being lost at an older collector.
  */
 export interface Envelope {
   /**
@@ -71,7 +73,7 @@ export interface Envelope {
    */
   page: string | null;
   /**
-   * When the event happened, on the sender's clock. ISO 8601 with a time zone.
+   * When the event happened, on the sender's clock. ISO 8601 with a time zone. Never rejected for clock skew: the collector may correct it using the batch's sent_at.
    */
   timestamp: string;
   /**

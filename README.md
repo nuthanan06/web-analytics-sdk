@@ -24,22 +24,24 @@ From these, `pnpm generate` writes:
 
 - TypeScript types to `packages/js-sdk/src/generated/`
 - `TypedDict`s to `packages/py-sdk/src/web_analytics/_generated/`, so the server SDK needs no Pydantic
-- Pydantic models to `stub-collector/stub_collector/generated/`, which the stub validates with
+- Pydantic models to `stub-collector/stub_collector/generated/`, which the stub validates with, plus a copy of `personal-data.json`
 
 CI fails if the generated files don't match `schema/`.
 
 ## Development
 
-Needs Node 22+, pnpm, and [uv](https://docs.astral.sh/uv/).
+Needs Node 22+, pnpm, and [uv](https://docs.astral.sh/uv/) (uv installs the right Python itself).
 
 ```sh
 pnpm install
-pnpm generate        # after any change to schema/
-pnpm typecheck       # JS SDK
+pnpm generate                  # after any change to schema/
+pnpm lint && pnpm typecheck && pnpm test     # JS SDK: eslint, prettier, tsc, vitest
 
-cd stub-collector && uv run pytest          # contract tests
-cd packages/py-sdk && uv run pytest
+# Python (stub-collector/ and packages/py-sdk/): ruff, mypy --strict, pytest
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 ```
+
+The Python SDK supports Python 3.11 and up, and CI tests 3.11 to 3.13. Development uses 3.12 (`.python-version`), the same as the SSICSIM backend.
 
 Run the stub collector on http://127.0.0.1:8787:
 

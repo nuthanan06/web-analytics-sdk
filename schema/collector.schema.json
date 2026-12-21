@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/nuthanan06/web-analytics-sdk/schema/collector.schema.json",
   "title": "CollectorContract",
-  "description": "Collector contract v1: the body of POST {endpoint}/v1/batch and its 200 response. Within v1 the collector may add response fields; senders ignore fields they don't know.",
+  "description": "Collector contract v1: the body of POST {endpoint}/v1/batch and its 200 response. Within v1 each side may add optional fields, and the other side ignores fields it doesn't know.",
   "$defs": {
     "Batch": {
       "title": "Batch",
@@ -12,7 +12,7 @@
       "required": ["sent_at", "events"],
       "properties": {
         "sent_at": {
-          "description": "The sender's clock at send time, so the collector can correct for clock skew.",
+          "description": "The sender's clock at send time, so the collector can correct for clock skew: corrected timestamp = received_at - (sent_at - timestamp).",
           "type": "string",
           "format": "date-time"
         },
@@ -70,6 +70,7 @@
     },
     "RejectionReason": {
       "title": "RejectionReason",
+      "description": "Why an event was rejected. Senders must treat a reason they don't know like any other rejection: drop the event, and log it in debug mode.",
       "type": "string",
       "enum": ["bad_envelope", "bad_timestamp", "personal_data", "unknown_event", "bad_property"]
     }

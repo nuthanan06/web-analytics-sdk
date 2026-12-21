@@ -6,10 +6,9 @@ or from create_app() in tests.
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import FastAPI, Request, Response
@@ -33,7 +32,9 @@ class Fault(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: FaultStatus
-    times: int | None = Field(default=None, ge=1, description="How many requests to fail; None means every one.")
+    times: int | None = Field(
+        default=None, ge=1, description="How many requests to fail; None means every one."
+    )
     retry_after: int = Field(default=1, ge=0, description="Seconds sent in Retry-After with a 429.")
 
 
@@ -54,14 +55,15 @@ class StubConfig:
         return cls(
             write_keys=frozenset(keys),
             known_events=frozenset(_split(known)) if known else None,
-            fault=Fault(status=int(fault)) if fault else None,  # type: ignore[arg-type]
+            fault=Fault(status=int(fault)) if fault else None,
         )
 
 
 class _IncomingBatch(BaseModel):
-    """The batch shell. Events stay raw here so each one can be judged on its own."""
+    """The batch shell. Events stay raw here so each one can be judged on its own.
+    Unknown fields are ignored, as the contract requires within v1."""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config = ConfigDict(extra="ignore", strict=True)
 
     sent_at: AwareDatetime
     events_dropped: int = Field(default=0, ge=0)
@@ -104,7 +106,7 @@ def create_app(config: StubConfig | None = None) -> FastAPI:
         if fault is not None:
             if fault not in {str(s) for s in FAULT_STATUSES}:
                 return _error(400, "bad_fault", f"fault must be one of {FAULT_STATUSES}")
-            injected: Fault | None = Fault(status=int(fault))  # type: ignore[arg-type]
+            injected: Fault | None = Fault(status=int(fault))
         else:
             injected = state.take_fault() or config.fault
         if injected:
@@ -115,7 +117,9 @@ def create_app(config: StubConfig | None = None) -> FastAPI:
 
         body = await request.body()
         if len(body) > MAX_BATCH_BYTES:
-            return _error(413, "batch_too_large", f"body is {len(body)} bytes; the limit is {MAX_BATCH_BYTES}")
+            return _error(
+                413, "batch_too_large", f"body is {len(body)} bytes; the limit is {MAX_BATCH_BYTES}"
+            )
         try:
             batch = _IncomingBatch.model_validate_json(body)
         except ValidationError as error:
@@ -131,7 +135,7 @@ def create_app(config: StubConfig | None = None) -> FastAPI:
         accepted = duplicates = 0
         rejected: list[dict[str, Any]] = []
         for raw in batch.events:
-            verdict = judge(raw, sent_at=batch.sent_at, rules=rules, known_events=config.known_events)
+            verdict = judge(raw, rules=rules, known_events=config.known_events)
             if not isinstance(verdict, Accepted):
                 rejected.append(verdict.to_json())
             elif verdict.event_id in state.seen:
@@ -197,7 +201,7 @@ def _error(status: int, code: str, detail: str) -> JSONResponse:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _split(value: str) -> list[str]:

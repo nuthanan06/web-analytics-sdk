@@ -7,13 +7,14 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-
 from stub_collector import Fault, StubConfig
 
 from .conftest import make_batch, make_event
 
 
-def test_delete_debug_events_clears_storage_and_dedupe(post_batch: Callable[..., Any], client: TestClient) -> None:
+def test_delete_debug_events_clears_storage_and_dedupe(
+    post_batch: Callable[..., Any], client: TestClient
+) -> None:
     event = make_event()
     post_batch(make_batch([event]))
 
@@ -40,7 +41,9 @@ def test_429_fault_sends_retry_after(post_batch: Callable[..., Any], client: Tes
     assert response.headers["Retry-After"] == "3"
 
 
-def test_runtime_fault_fails_n_times_then_recovers(post_batch: Callable[..., Any], client: TestClient) -> None:
+def test_runtime_fault_fails_n_times_then_recovers(
+    post_batch: Callable[..., Any], client: TestClient
+) -> None:
     event = make_event()
     assert client.post("/debug/fault", json={"status": 500, "times": 2}).status_code == 204
 
@@ -68,8 +71,8 @@ def test_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STUB_KNOWN_EVENTS", "csv_exported,delegate_updated")
     monkeypatch.setenv("STUB_FAULT", "429")
     config = StubConfig.from_env()
-    assert config.write_keys == {"wk_a", "wk_b"}
-    assert config.known_events == {"csv_exported", "delegate_updated"}
+    assert config.write_keys == frozenset({"wk_a", "wk_b"})
+    assert config.known_events == frozenset({"csv_exported", "delegate_updated"})
     assert config.fault == Fault(status=429)
 
 

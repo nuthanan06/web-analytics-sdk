@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal, TypeAlias
+from typing import Literal, NotRequired, TypeAlias
 
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import TypedDict
 
 
 class Viewport(TypedDict, closed=True):
@@ -55,7 +55,7 @@ The event's own data: a flat object of strings, numbers, booleans or null. The a
 
 class Envelope(TypedDict, closed=True):
     """
-    One analytics event, version 1. Every event from every app has these fields; only `properties` changes from event to event. The SDKs fill every field except `received_at`, which the collector sets on arrival.
+    One analytics event, version 1. Every event from every app has these fields; only `properties` changes from event to event. The SDKs fill every field except `received_at`, which the collector sets on arrival. Senders send only the fields defined here. Within v1, receivers ignore fields they don't know instead of rejecting the event, so a newer SDK can add an optional field without its events being lost at an older collector.
     """
 
     event_id: str
@@ -92,7 +92,7 @@ class Envelope(TypedDict, closed=True):
     """
     timestamp: str
     """
-    When the event happened, on the sender's clock. ISO 8601 with a time zone.
+    When the event happened, on the sender's clock. ISO 8601 with a time zone. Never rejected for clock skew: the collector may correct it using the batch's sent_at.
     """
     received_at: NotRequired[str]
     """

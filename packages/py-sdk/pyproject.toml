@@ -3,14 +3,14 @@ name = "web-analytics-sdk"
 version = "0.0.0"
 description = "Server SDK: send outcomes only your backend knows to your own analytics collector."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 # Kept to one tiny dependency on purpose, like other server analytics SDKs: an analytics
 # client must never force a version of a big library (e.g. Pydantic) on the app.
 dependencies = ["typing_extensions>=4.13"]
 classifiers = ["Private :: Do Not Upload"]
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13"]
 
 [build-system]
 requires = ["hatchling>=1.27"]
@@ -21,3 +21,7 @@ packages = ["src/web_analytics"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]

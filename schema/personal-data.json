@@ -21,11 +21,7 @@
     "password"
   ],
   "key_tokens_description": "A property key is personal data if any of its underscore-separated words is one of these, e.g. contact_email or phone_number.",
-  "key_tokens": [
-    "email",
-    "phone",
-    "mobile"
-  ],
+  "key_tokens": ["email", "phone", "mobile"],
   "value_patterns_description": "A string value matching any of these regular expressions is personal data. They use only syntax shared by JavaScript and Python.",
   "value_patterns": {
     "email": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",

@@ -4,7 +4,7 @@
 export type * from "./generated/contract.js";
 
 /** The envelope version this SDK sends. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 1 as const;
 
 /** This SDK's version, sent as context.sdk_version. */
 export const SDK_VERSION = "0.0.0";

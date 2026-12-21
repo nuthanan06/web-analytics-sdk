@@ -12,7 +12,7 @@ from . import envelope_schema
 class CollectorContract(RootModel[Any]):
     root: Annotated[Any, Field(title='CollectorContract')]
     """
-    Collector contract v1: the body of POST {endpoint}/v1/batch and its 200 response. Within v1 the collector may add response fields; senders ignore fields they don't know.
+    Collector contract v1: the body of POST {endpoint}/v1/batch and its 200 response. Within v1 each side may add optional fields, and the other side ignores fields it doesn't know.
     """
 
 
@@ -37,9 +37,15 @@ class RejectionReason(
         ],
         Field(title='RejectionReason'),
     ]
+    """
+    Why an event was rejected. Senders must treat a reason they don't know like any other rejection: drop the event, and log it in debug mode.
+    """
 
 
 class Rejection(BaseModel):
+    model_config = ConfigDict(
+        extra='ignore',
+    )
     event_id: str | None
     """
     The rejected event's event_id, or null when it didn't have a usable one.
@@ -56,6 +62,9 @@ class BatchResponse(BaseModel):
     The 200 response. Each event is judged on its own, so one bad event doesn't sink the batch.
     """
 
+    model_config = ConfigDict(
+        extra='ignore',
+    )
     accepted: Annotated[int, Field(ge=0)]
     """
     Events stored from this batch.
@@ -76,11 +85,11 @@ class Batch(BaseModel):
     """
 
     model_config = ConfigDict(
-        extra='forbid',
+        extra='ignore',
     )
     sent_at: AwareDatetime
     """
-    The sender's clock at send time, so the collector can correct for clock skew.
+    The sender's clock at send time, so the collector can correct for clock skew: corrected timestamp = received_at - (sent_at - timestamp).
     """
     events_dropped: Annotated[int | None, Field(ge=0)] = 0
     """
