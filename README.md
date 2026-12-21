@@ -4,12 +4,28 @@ Lightweight analytics SDKs for the browser and Python that batch, retry and deli
 
 Nothing is usable yet. The repo is being built in small steps; step 0 is the repo and the contract the SDKs are built against.
 
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `schema/` | The single source of truth: the event, the collector contract and their documentation |
+| `packages/js-sdk/` | Browser SDK (TypeScript) |
+| `packages/py-sdk/` | Server SDK (Python) |
+| `scripts/generate.mjs` | Generates every package's types from `schema/` |
+
 ## The contract
 
 Everything the SDKs and the collector agree on lives in `schema/`, the single source of truth:
 
 - **`schema/event.schema.json`** is one event: the shared fields every event carries, plus a flat `properties` object.
 - **`schema/collector.schema.json`** is the body of `POST {endpoint}/v1/batch` (`Batch`) and its 200 response (`BatchResponse`, with per-event `Rejection`s).
+
+From these, `npm run generate` writes:
+
+- TypeScript types to `packages/js-sdk/src/generated/`
+- `TypedDict`s to `packages/py-sdk/src/web_analytics/_generated/`, so the server SDK needs no Pydantic
+
+CI fails if the generated files don't match `schema/`.
 
 [`schema/README.md`](schema/README.md) covers what the schemas can't express: what senders do with each status, retries, and the rules worth knowing.
 
@@ -21,10 +37,14 @@ Needs Node 22+ (with npm) and [uv](https://docs.astral.sh/uv/) (uv installs the 
 
 ```sh
 npm install
-npm run lint                   # eslint and prettier
+npm run generate               # after any change to schema/
+npm run lint && npm run typecheck && npm test   # JS SDK: eslint, prettier, tsc, vitest
 npm run test:schema            # compile schema/ with Ajv (strict) and check sample events
+
+# Python (packages/py-sdk/): ruff, mypy --strict, pytest
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 ```
 
-Python code is linted with ruff (`ruff.toml`, shared by every Python project here). Development uses Python 3.12 (`.python-version`), the same as the SSICSIM backend.
+Python code is linted with ruff (`ruff.toml`, shared by every Python project here). The Python SDK supports Python 3.11 and up, and CI tests 3.11 to 3.13. Development uses 3.12 (`.python-version`), the same as the SSICSIM backend.
 
 Lockfiles and generated code are marked as generated in `.gitattributes`, so GitHub collapses them in diffs.
