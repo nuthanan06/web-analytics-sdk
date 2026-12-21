@@ -2,7 +2,13 @@
   "name": "web-analytics-sdk-monorepo",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "packages/js-sdk"
+  ],
   "scripts": {
+    "generate": "node scripts/generate.mjs",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm test --workspaces",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test:schema": "node --test \"schema/*.test.mjs\""
@@ -12,6 +18,8 @@
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "eslint": "^10.17.0",
-    "prettier": "^3.10.3"
+    "json-schema-to-typescript": "^15.0.4",
+    "prettier": "^3.10.3",
+    "typescript-eslint": "^8.76.0"
   }
 }

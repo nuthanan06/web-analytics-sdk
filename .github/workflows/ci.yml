@@ -14,7 +14,35 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: astral-sh/setup-uv@v6
 
       - run: npm ci
+
+      - name: Generated files match schema/
+        run: |
+          npm run generate
+          git status --porcelain
+          test -z "$(git status --porcelain)" || { echo "Run npm run generate and commit the result."; exit 1; }
+
       - run: npm run lint
       - run: npm run test:schema
+      - run: npm run typecheck
+      - run: npm test
+
+  py-sdk:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    defaults:
+      run:
+        working-directory: packages/py-sdk
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv run --locked ruff format --check .
+      - run: uv run --locked ruff check .
+      - run: uv run --locked mypy
+      - run: uv run --locked pytest
