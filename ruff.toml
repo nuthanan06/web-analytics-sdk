@@ -1,0 +1,7 @@
+# Shared by packages/py-sdk and stub-collector.
+target-version = "py311"
+line-length = 110
+extend-exclude = ["**/_generated", "**/generated"]
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]

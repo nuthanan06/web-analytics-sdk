@@ -1,2 +1,18 @@
 # web-analytics-sdk
-A lightweight analytics SDKs for the browser and Python that batch, retry and deliver product events to your own collector
+
+Lightweight analytics SDKs for the browser and Python that batch, retry and deliver product events to your own collector.
+
+Nothing is usable yet. The repo is being built in small steps; step 0 is the repo and the contract the SDKs are built against.
+
+## Development
+
+Needs Node 22+ (with npm) and [uv](https://docs.astral.sh/uv/) (uv installs the right Python itself).
+
+```sh
+npm install
+npm run lint                   # eslint and prettier
+```
+
+Python code is linted with ruff (`ruff.toml`, shared by every Python project here). Development uses Python 3.12 (`.python-version`), the same as the SSICSIM backend.
+
+Lockfiles and generated code are marked as generated in `.gitattributes`, so GitHub collapses them in diffs.
