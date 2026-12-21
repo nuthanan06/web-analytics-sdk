@@ -8,7 +8,6 @@
       "title": "Batch",
       "description": "The request body. At most 100 events and 500 KB per request, and at most 32 KB per event.",
       "type": "object",
-      "additionalProperties": false,
       "required": ["sent_at", "events"],
       "properties": {
         "sent_at": {
