@@ -1,0 +1,8 @@
+**/generated/
+**/_generated/
+package-lock.json
+**/uv.lock
+**/.venv/
+stub-collector/
+packages/py-sdk/
+*.md

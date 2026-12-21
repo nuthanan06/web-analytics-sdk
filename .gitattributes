@@ -1,0 +1,5 @@
+# Collapsed in GitHub diffs and left out of language stats.
+package-lock.json linguist-generated=true
+**/uv.lock linguist-generated=true
+**/generated/** linguist-generated=true
+**/_generated/** linguist-generated=true
