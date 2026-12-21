@@ -14,6 +14,7 @@ The checks run in this order:
 
 | Check | Answer |
 | --- | --- |
+| A fault is set (see below) | that fault's status |
 | `X-Write-Key` missing or unknown | 401 |
 | Body over 500 KB | 413 |
 | Not valid JSON (including `NaN` or `Infinity`, which Python's `json.dumps` writes by default), not a valid `Batch` shell, or no events (unknown batch fields are ignored) | 400 |
@@ -38,6 +39,7 @@ Fields that v1 doesn't define are ignored, not rejected, so a newer SDK's events
 | --- | --- | --- |
 | `STUB_WRITE_KEYS` | `wk_test` | Comma-separated write keys to accept |
 | `STUB_KNOWN_EVENTS` | unset (any name) | Comma-separated event names; any other name is rejected as `unknown_event` |
+| `STUB_FAULT` | unset | `401`, `413`, `429` or `500`: answer every batch with it |
 
 In tests, call `create_app(StubConfig(...))` instead.
 
@@ -47,4 +49,8 @@ In tests, call `create_app(StubConfig(...))` instead.
 | --- | --- |
 | `GET /debug/events` | `{"events": [...], "batches": [...]}`: stored events with `received_at`, and a summary of every batch, including `events_dropped` |
 | `DELETE /debug/events` | Clears events, batches and the dedupe memory |
+| `POST /debug/fault` | `{"status": 500, "times": 2}` fails the next 2 batches, then recovers. Leave out `times` to fail until cleared. A 429 sends `Retry-After: retry_after` (default 1). |
+| `DELETE /debug/fault` | Clears the runtime fault |
 | `GET /healthz` | `{"ok": true}` |
+
+Faults can also be set per request with `POST /v1/batch?fault=429`. When several are set, the order is: the query flag, then `/debug/fault`, then `STUB_FAULT`.
