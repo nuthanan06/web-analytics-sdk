@@ -69,7 +69,7 @@
     },
     "RejectionReason": {
       "title": "RejectionReason",
-      "description": "Why an event was rejected. Senders must treat a reason they don't know like any other rejection: drop the event, and log it in debug mode.",
+      "description": "Why an event was rejected. personal_data is the collector's safety-net check, e.g. a string value containing an email address; the tracking plan is the main protection. Senders must treat a reason they don't know like any other rejection: drop the event, and log it in debug mode.",
       "type": "string",
       "enum": ["bad_envelope", "bad_timestamp", "personal_data", "unknown_event", "bad_property"]
     }
