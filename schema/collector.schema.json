@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nuthanan06/web-analytics-sdk/schema/collector.schema.json",
+  "title": "CollectorContract",
+  "description": "Collector contract v1: the body of POST {endpoint}/v1/batch and its 200 response. Within v1 each side may add optional fields, and the other side ignores fields it doesn't know.",
+  "$defs": {
+    "Batch": {
+      "title": "Batch",
+      "description": "The request body. At most 100 events and 500 KB per request, and at most 32 KB per event.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sent_at", "events"],
+      "properties": {
+        "sent_at": {
+          "description": "The sender's clock at send time, so the collector can correct for clock skew: corrected timestamp = received_at - (sent_at - timestamp).",
+          "type": "string",
+          "format": "date-time"
+        },
+        "events_dropped": {
+          "description": "Events the SDK threw away because its queue was full, since the last batch it sent.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "events": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "envelope.schema.json" }
+        }
+      }
+    },
+    "BatchResponse": {
+      "title": "BatchResponse",
+      "description": "The 200 response. Each event is judged on its own, so one bad event doesn't sink the batch.",
+      "type": "object",
+      "required": ["accepted", "duplicates", "rejected"],
+      "properties": {
+        "accepted": {
+          "description": "Events stored from this batch.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicates": {
+          "description": "Events skipped because their event_id was already stored.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "rejected": {
+          "description": "Events the collector refused. Resending them can't fix them, so senders drop them.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/Rejection" }
+        }
+      }
+    },
+    "Rejection": {
+      "title": "Rejection",
+      "type": "object",
+      "required": ["event_id", "reason", "detail"],
+      "properties": {
+        "event_id": {
+          "description": "The rejected event's event_id, or null when it didn't have a usable one.",
+          "type": ["string", "null"]
+        },
+        "reason": { "$ref": "#/$defs/RejectionReason" },
+        "detail": {
+          "description": "A human-readable explanation, for debug logs.",
+          "type": "string"
+        }
+      }
+    },
+    "RejectionReason": {
+      "title": "RejectionReason",
+      "description": "Why an event was rejected. Senders must treat a reason they don't know like any other rejection: drop the event, and log it in debug mode.",
+      "type": "string",
+      "enum": ["bad_envelope", "bad_timestamp", "personal_data", "unknown_event", "bad_property"]
+    }
+  }
+}
