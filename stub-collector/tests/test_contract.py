@@ -8,8 +8,9 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from stub_collector import StubConfig
 
-from .conftest import BATCH, BATCH_RESPONSE, EVENT, make_batch, make_event
+from .conftest import BATCH, BATCH_RESPONSE, EVENT, WRITE_KEY, make_batch, make_event
 
 
 def test_valid_batch_gets_the_contract_response(post_batch: Callable[..., Any], client: TestClient) -> None:
@@ -118,6 +119,9 @@ REJECTIONS: list[tuple[str, dict[str, Any], str]] = [
     ("nested property", {"properties": {"filters": {"status": "paid"}}}, "bad_property"),
     ("array property", {"properties": {"ids": [1, 2]}}, "bad_property"),
     ("property key not snake_case", {"properties": {"RowCount": 1}}, "bad_property"),
+    ("email value", {"properties": {"recipient": "ada@example.com"}}, "personal_data"),
+    ("email inside a value", {"properties": {"search_query": "invite jane.doe@uw.ca"}}, "personal_data"),
+    ("email as target id", {"target_id": "ada@example.com"}, "personal_data"),
 ]
 
 
@@ -150,6 +154,21 @@ def test_optional_context_fields_can_be_left_out(post_batch: Callable[..., Any])
     assert body == {"accepted": 2, "duplicates": 0, "rejected": []}
 
 
+def test_ordinary_properties_are_not_personal_data(post_batch: Callable[..., Any]) -> None:
+    """Only email addresses are checked: key names, IDs and numbers pass."""
+    properties = {
+        "is_mobile": True,
+        "email_verified": True,
+        "phone_verified": False,
+        "email_opt_in": True,
+        "order_id": "12345678901234",
+        "sent_ts": "1734750000",
+        "day": "2026-12-22",
+        "handle": "@ada",
+    }
+    assert post_batch(make_batch([make_event(properties=properties)])).json()["accepted"] == 1
+
+
 def test_non_object_event_is_a_bad_envelope(post_batch: Callable[..., Any]) -> None:
     body = post_batch(make_batch(["csv_exported"])).json()
     assert body["rejected"] == [
@@ -162,6 +181,16 @@ def test_oversized_event_is_a_bad_envelope(post_batch: Callable[..., Any]) -> No
     body = post_batch(make_batch([event])).json()
     assert body["rejected"][0]["reason"] == "bad_envelope"
     assert "limit is 32768" in body["rejected"][0]["detail"]
+
+
+def test_unknown_event_when_a_tracking_plan_is_set(make_client: Callable[..., TestClient]) -> None:
+    client = make_client(StubConfig(known_events=frozenset({"csv_exported"})))
+    body = make_batch([make_event(), make_event(name="csv_exportd")])
+    response = client.post("/v1/batch", json=body, headers={"X-Write-Key": WRITE_KEY}).json()
+
+    assert response["accepted"] == 1
+    assert response["rejected"][0]["reason"] == "unknown_event"
+    assert response["rejected"][0]["detail"] == "csv_exportd is not in the tracking plan"
 
 
 # ── Whole-request errors ────────────────────────────────────────────────────────────────────

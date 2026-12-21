@@ -9,6 +9,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from .generated.event_schema import AnalyticsEvent, Context, Traits, Viewport
+from .personal_data import find_personal_data
 
 MAX_EVENT_BYTES = 32 * 1024
 
@@ -44,6 +45,8 @@ class Accepted:
 
 def judge(
     raw: Any,
+    *,
+    known_events: frozenset[str] | None,
 ) -> Accepted | Rejected:
     event_id = raw.get("event_id") if isinstance(raw, dict) else None
     event_id = event_id if isinstance(event_id, str) else None
@@ -67,6 +70,13 @@ def judge(
     if null_field:
         return Rejected(event_id, "bad_envelope", f"{null_field}: must be omitted, not null")
 
+    found = find_personal_data(raw)
+    if found:
+        return Rejected(event_id, "personal_data", found)
+
+    if known_events is not None and parsed.name not in known_events:
+        return Rejected(event_id, "unknown_event", f"{parsed.name} is not in the tracking plan")
+
     return Accepted(str(parsed.event_id), _known_fields_only(raw))
 
 
@@ -82,7 +92,7 @@ def _null_optional_field(raw: dict[str, Any]) -> str | None:
 
 
 def _known_fields_only(raw: dict[str, Any]) -> dict[str, Any]:
-    """Drop fields v1 doesn't define, so nothing unchecked is stored.
+    """Drop fields v1 doesn't define, so nothing unchecked (personal data included) is stored.
 
     The event is otherwise stored exactly as sent: property values and timestamps keep their
     original form instead of Pydantic's re-serialization.
