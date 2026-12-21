@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/nuthanan06/web-analytics-sdk/schema/envelope.schema.json",
-  "title": "Envelope",
+  "$id": "https://github.com/nuthanan06/web-analytics-sdk/schema/event.schema.json",
+  "title": "AnalyticsEvent",
   "description": "One analytics event, version 1. Every event from every app has these fields; only `properties` changes from event to event. The SDKs fill every field except `received_at`, which the collector sets on arrival. Senders send only the fields defined here. Within v1, receivers ignore fields they don't know instead of rejecting the event, so a newer SDK can add an optional field without its events being lost at an older collector.",
   "type": "object",
   "additionalProperties": false,

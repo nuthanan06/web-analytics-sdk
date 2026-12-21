@@ -8,7 +8,7 @@ Nothing is usable yet. The repo is being built in small steps; step 0 is the rep
 
 Everything the SDKs and the collector agree on lives in `schema/`, the single source of truth:
 
-- **`schema/envelope.schema.json`** is one event: the shared fields every event carries, plus a flat `properties` object.
+- **`schema/event.schema.json`** is one event: the shared fields every event carries, plus a flat `properties` object.
 - **`schema/collector.schema.json`** is the body of `POST {endpoint}/v1/batch` (`Batch`) and its 200 response (`BatchResponse`, with per-event `Rejection`s).
 - **`schema/personal-data.json`** lists the property keys and value patterns treated as personal data. The SDKs strip matches and the collector rejects them.
 

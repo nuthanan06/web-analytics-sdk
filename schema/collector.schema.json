@@ -25,7 +25,7 @@
         "events": {
           "type": "array",
           "maxItems": 100,
-          "items": { "$ref": "envelope.schema.json" }
+          "items": { "$ref": "event.schema.json" }
         }
       }
     },
