@@ -11,6 +11,7 @@ Nothing is usable yet. The repo is being built in small steps; step 0 is the rep
 | `schema/` | The single source of truth: the event, the collector contract and their documentation |
 | `packages/js-sdk/` | Browser SDK (TypeScript) |
 | `packages/py-sdk/` | Server SDK (Python) |
+| `stub-collector/` | A FastAPI app that follows the collector contract, for testing the SDKs. Never deploy it |
 | `scripts/generate.mjs` | Generates every package's types from `schema/` |
 
 ## The contract
@@ -41,10 +42,18 @@ npm run generate               # after any change to schema/
 npm run lint && npm run typecheck && npm test   # JS SDK: eslint, prettier, tsc, vitest
 npm run test:schema            # compile schema/ with Ajv (strict) and check sample events
 
-# Python (packages/py-sdk/): ruff, mypy --strict, pytest
+# Python (stub-collector/ and packages/py-sdk/): ruff, mypy --strict, pytest
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 ```
 
 Python code is linted with ruff (`ruff.toml`, shared by every Python project here). The Python SDK supports Python 3.11 and up, and CI tests 3.11 to 3.13. Development uses 3.12 (`.python-version`), the same as the SSICSIM backend.
 
 Lockfiles and generated code are marked as generated in `.gitattributes`, so GitHub collapses them in diffs.
+
+Run the stub collector on http://127.0.0.1:8787:
+
+```sh
+cd stub-collector && uv run python -m stub_collector
+```
+
+See [`stub-collector/README.md`](stub-collector/README.md) for its configuration and debug endpoints.
