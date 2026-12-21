@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nuthanan06/web-analytics-sdk/schema/envelope.schema.json",
+  "title": "Envelope",
+  "description": "One analytics event, version 1. Every event from every app has these fields; only `properties` changes from event to event. The SDKs fill every field except `received_at`, which the collector sets on arrival.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "name",
+    "source",
+    "user_id",
+    "session_id",
+    "target_type",
+    "target_id",
+    "page",
+    "timestamp",
+    "schema_version",
+    "context",
+    "properties"
+  ],
+  "properties": {
+    "event_id": {
+      "description": "Made by the client. The collector uses it to drop duplicates, so retries are safe.",
+      "type": "string",
+      "format": "uuid"
+    },
+    "name": {
+      "description": "object_action in the past tense, e.g. csv_exported.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$",
+      "maxLength": 64
+    },
+    "source": {
+      "description": "Which SDK sent the event.",
+      "type": "string",
+      "enum": ["client", "server"]
+    },
+    "user_id": {
+      "description": "The app's own internal ID for the person acting, never an email. Null before identify() and for system work.",
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "session_id": {
+      "description": "One visit. Set by the browser SDK; null on server events.",
+      "type": ["string", "null"],
+      "format": "uuid"
+    },
+    "target_type": {
+      "description": "What was acted on, e.g. delegate.",
+      "type": ["string", "null"],
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "maxLength": 64
+    },
+    "target_id": {
+      "description": "The target's ID only, never a name or email.",
+      "type": ["string", "null"],
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "page": {
+      "description": "The route the event happened on, e.g. /delegates. Never includes a query string or fragment.",
+      "type": ["string", "null"],
+      "pattern": "^/[^?#]*$",
+      "maxLength": 1024
+    },
+    "timestamp": {
+      "description": "When the event happened, on the sender's clock. ISO 8601 with a time zone.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "received_at": {
+      "description": "When the collector got the event. Set by the collector; anything a sender puts here is overwritten.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "schema_version": {
+      "description": "The envelope's version.",
+      "type": "integer",
+      "const": 1
+    },
+    "context": {
+      "$ref": "#/$defs/Context"
+    },
+    "properties": {
+      "$ref": "#/$defs/Properties"
+    }
+  },
+  "$defs": {
+    "Context": {
+      "title": "Context",
+      "description": "Facts about where the event came from, filled by the SDK.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sdk_version"],
+      "properties": {
+        "sdk_version": {
+          "description": "The sending SDK's version.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "app_version": {
+          "description": "The app's version, when the app passes one to init().",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "viewport": {
+          "$ref": "#/$defs/Viewport"
+        },
+        "traits": {
+          "$ref": "#/$defs/Traits"
+        }
+      }
+    },
+    "Viewport": {
+      "title": "Viewport",
+      "description": "The browser window's size in CSS pixels. Browser events only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 0 },
+        "height": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Traits": {
+      "title": "Traits",
+      "description": "The short allowed list of user traits from identify(). Nothing outside this list is sent.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "Properties": {
+      "title": "Properties",
+      "description": "The event's own data: a flat object of strings, numbers, booleans or null. The app's tracking plan says what each event may hold.",
+      "type": "object",
+      "maxProperties": 64,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$",
+        "maxLength": 64
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/PropertyValue"
+      }
+    },
+    "PropertyValue": {
+      "title": "PropertyValue",
+      "description": "A single property value. No nesting.",
+      "anyOf": [
+        { "type": "string", "maxLength": 1024 },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" }
+      ]
+    }
+  }
+}
