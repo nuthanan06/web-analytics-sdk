@@ -1,7 +1,8 @@
 // Browser SDK entry point. The public API (init, identify, track, page, flush, reset)
 // arrives in later steps; for now this exposes the contract types generated from schema/.
 
-export type * from "./generated/contract.js";
+export type * from "./generated/event.js";
+export type * from "./generated/collector.js";
 
 /** The envelope version this SDK sends. */
 export const SCHEMA_VERSION = 1 as const;

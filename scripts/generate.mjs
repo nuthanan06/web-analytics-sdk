@@ -30,14 +30,35 @@ const tsOptions = {
   style: { printWidth: 100, semi: true, singleQuote: false },
 };
 
-// One file: the contract schema pulls in the envelope through its $ref, so every type lands here.
-// The contract file is only a home for $defs, so drop the empty root type json2ts makes for it.
-const contractTs = await compileFromFile(join(schemaDir, "collector.schema.json"), tsOptions);
-const rootType =
-  /\/\*\*\n \* Collector contract v1[^\n]*\n \*\/\nexport interface CollectorContract \{\n {2}\[k: string\]: unknown;\n\}\n/;
-if (!rootType.test(contractTs))
-  throw new Error("generate: CollectorContract root type not found; update the regex");
-writeFileSync(join(tsOut, "contract.ts"), contractTs.replace(rootType, ""));
+// One file per schema, like the Python output: event.ts holds AnalyticsEvent and its parts,
+// collector.ts holds the batch types and imports the event types it uses.
+const eventTs = await compileFromFile(join(schemaDir, "event.schema.json"), tsOptions);
+writeFileSync(join(tsOut, "event.ts"), eventTs);
+
+// json2ts can't leave out a $ref'd schema's types and import them instead, so compile the
+// collector schema whole and keep only the declarations event.ts doesn't already have.
+const collectorTs = await compileFromFile(join(schemaDir, "collector.schema.json"), tsOptions);
+const declaredName = (block) => /^export (?:type|interface) (\w+)/m.exec(block)?.[1];
+const eventNames = new Set(
+  eventTs
+    .split(/^(?=\/\*\*$)/m)
+    .map(declaredName)
+    .filter(Boolean),
+);
+const [, ...blocks] = collectorTs.split(/^(?=\/\*\*$)/m); // [0] is the banner
+const kept = blocks.filter((block) => {
+  const name = declaredName(block);
+  if (!name || block.match(/^export /gm)?.length !== 1)
+    throw new Error("generate: expected one documented declaration per block; update the splitter");
+  // The collector file is only a home for $defs; json2ts also makes an empty root type for it.
+  return !eventNames.has(name) && name !== "CollectorContract";
+});
+const body = kept.join("").replaceAll("`CollectorContract`'s JSON-Schema", "collector.schema.json");
+const used = [...eventNames].filter((name) => new RegExp(`\\b${name}\\b`).test(body)).sort();
+writeFileSync(
+  join(tsOut, "collector.ts"),
+  `/* ${banner} */\n\nimport type { ${used.join(", ")} } from "./event.js";\n\n${body}`,
+);
 
 // ── Python ────────────────────────────────────────────────────────────────────
 
