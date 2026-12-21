@@ -30,11 +30,55 @@ def test_valid_batch_gets_the_contract_response(post_batch: Callable[..., Any], 
         assert event["received_at"].endswith("Z")
 
 
+def test_server_event_with_nulls_is_accepted(post_batch: Callable[..., Any]) -> None:
+    event = make_event(
+        source="server",
+        name="email_send_failed",
+        user_id=None,
+        session_id=None,
+        page=None,
+        context={"sdk_version": "0.0.0"},
+        properties={"error_type": "smtp_recipient_refused"},
+    )
+    EVENT.validate(event)
+    assert post_batch(make_batch([event])).json()["accepted"] == 1
+
+
 def test_received_at_from_the_sender_is_overwritten(
     post_batch: Callable[..., Any], client: TestClient
 ) -> None:
     post_batch(make_batch([make_event(received_at="2000-01-01T00:00:00Z")]))
     assert client.get("/debug/events").json()["events"][0]["received_at"] != "2000-01-01T00:00:00Z"
+
+
+def test_unknown_fields_are_ignored_and_not_stored(
+    post_batch: Callable[..., Any], client: TestClient
+) -> None:
+    """A newer SDK's extra fields must not get its events rejected by an older collector."""
+    event = make_event(locale="en-CA", email="ada@example.com")
+    event["context"] = {**event["context"], "screen_dpi": 2, "traits": {"role": "admin", "plan": "pro"}}
+
+    response = post_batch(make_batch([event], compression="none")).json()
+
+    assert response == {"accepted": 1, "duplicates": 0, "rejected": []}
+    stored = client.get("/debug/events").json()["events"][0]
+    assert "locale" not in stored and "email" not in stored
+    assert "screen_dpi" not in stored["context"]
+    assert stored["context"]["traits"] == {"role": "admin"}
+    EVENT.validate(stored)
+
+
+def test_events_are_stored_as_sent(post_batch: Callable[..., Any], client: TestClient) -> None:
+    event = make_event()
+    post_batch(make_batch([event]))
+    stored = client.get("/debug/events").json()["events"][0]
+    assert {k: v for k, v in stored.items() if k != "received_at"} == event
+
+
+def test_clock_skew_is_not_a_rejection(post_batch: Callable[..., Any]) -> None:
+    """A timestamp later than sent_at means the clock moved; the collector corrects, never rejects."""
+    event = make_event(timestamp="2026-12-22T15:00:00Z")
+    assert post_batch(make_batch([event])).json()["accepted"] == 1
 
 
 def test_duplicate_event_ids_are_counted_not_stored(
@@ -52,6 +96,56 @@ def test_duplicate_event_ids_are_counted_not_stored(
 def test_events_dropped_is_recorded(post_batch: Callable[..., Any], client: TestClient) -> None:
     post_batch(make_batch([make_event()], events_dropped=7))
     assert client.get("/debug/events").json()["batches"][0]["events_dropped"] == 7
+
+
+# ── Per-event rejections: one bad event doesn't sink the batch ──────────────────────────────
+
+REJECTIONS: list[tuple[str, dict[str, Any], str]] = [
+    ("missing field", {"event_id": None}, "bad_envelope"),
+    ("unknown source", {"source": "mobile"}, "bad_envelope"),
+    ("name not object_action", {"name": "Export"}, "bad_envelope"),
+    ("page with query string", {"page": "/delegates?q=smith"}, "bad_envelope"),
+    ("future schema version", {"schema_version": 2}, "bad_envelope"),
+    ("numeric user id", {"user_id": 123}, "bad_envelope"),
+    ("timestamp without zone", {"timestamp": "2026-12-22T14:02:11"}, "bad_timestamp"),
+    ("unix-number timestamp", {"timestamp": 1797948131}, "bad_timestamp"),
+    ("nested property", {"properties": {"filters": {"status": "paid"}}}, "bad_property"),
+    ("array property", {"properties": {"ids": [1, 2]}}, "bad_property"),
+    ("property key not snake_case", {"properties": {"RowCount": 1}}, "bad_property"),
+]
+
+
+@pytest.mark.parametrize(("case", "overrides", "reason"), REJECTIONS, ids=[r[0] for r in REJECTIONS])
+def test_bad_event_is_rejected_alone(
+    post_batch: Callable[..., Any], case: str, overrides: dict[str, Any], reason: str
+) -> None:
+    good, bad = make_event(), make_event(**overrides)
+    if overrides.get("event_id", "") is None:
+        del bad["event_id"]
+
+    response = post_batch(make_batch([good, bad]))
+
+    assert response.status_code == 200
+    body = response.json()
+    BATCH_RESPONSE.validate(body)
+    assert body["accepted"] == 1
+    assert [r["reason"] for r in body["rejected"]] == [reason], body["rejected"]
+    assert body["rejected"][0]["event_id"] == bad.get("event_id")
+    assert body["rejected"][0]["detail"]
+
+
+def test_non_object_event_is_a_bad_envelope(post_batch: Callable[..., Any]) -> None:
+    body = post_batch(make_batch(["csv_exported"])).json()
+    assert body["rejected"] == [
+        {"event_id": None, "reason": "bad_envelope", "detail": "event is not a JSON object"}
+    ]
+
+
+def test_oversized_event_is_a_bad_envelope(post_batch: Callable[..., Any]) -> None:
+    event = make_event(properties={f"p{i}": "x" * 1000 for i in range(40)})
+    body = post_batch(make_batch([event])).json()
+    assert body["rejected"][0]["reason"] == "bad_envelope"
+    assert "limit is 32768" in body["rejected"][0]["detail"]
 
 
 # ── Whole-request errors ────────────────────────────────────────────────────────────────────
@@ -96,3 +190,13 @@ def test_empty_batch_is_400(post_batch: Callable[..., Any]) -> None:
     response = post_batch(make_batch([]))
     assert response.status_code == 400
     assert response.json()["error"] == "bad_batch"
+
+
+def test_property_rejections_name_the_key(post_batch: Callable[..., Any]) -> None:
+    nested = post_batch(make_batch([make_event(properties={"filters": {"status": "paid"}})])).json()
+    bad_key = post_batch(make_batch([make_event(properties={"RowCount": 1})])).json()
+    long = post_batch(make_batch([make_event(properties={"note": "x" * 1025})])).json()
+
+    assert nested["rejected"][0]["detail"].startswith("properties.filters: values must be")
+    assert bad_key["rejected"][0]["detail"].startswith("properties.RowCount: keys must be snake_case")
+    assert long["rejected"][0]["reason"] == "bad_property"

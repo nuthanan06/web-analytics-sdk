@@ -20,7 +20,15 @@ The checks run in this order:
 | More than 100 events | 413 |
 | Otherwise | 200, with `accepted`, `duplicates` and `rejected` |
 
-On a 200, every event that is a JSON object with a string `event_id` is accepted for now; per-event validation comes next. An event whose `event_id` is already stored counts as a duplicate and isn't stored again. A `received_at` sent by the client is overwritten.
+On a 200, each event is judged on its own:
+
+| Reason | When |
+| --- | --- |
+| `bad_envelope` | It isn't a JSON object, is over 32 KB, or any envelope field is missing, has the wrong type, or breaks its pattern. Validation is strict, so `"123"` and `123` are different. |
+| `bad_timestamp` | `timestamp` isn't an ISO 8601 string with a time zone. Clock skew is never a rejection: a real collector corrects it with `sent_at`. |
+| `bad_property` | A property is nested or an array, a key isn't snake_case, a string is over 1,024 characters, or there are over 64 properties |
+
+Fields that v1 doesn't define are ignored, not rejected, so a newer SDK's events still get through. They are also left out of what's stored, so nothing unchecked is kept. An event whose `event_id` is already stored counts as a duplicate and isn't stored again. A `received_at` sent by the client is overwritten.
 
 ## Configuration
 
