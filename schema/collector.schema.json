@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nuthanan06/web-analytics-sdk/schema/collector.schema.json",
+  "title": "CollectorContract",
+  "description": "Collector contract v1: the body of POST {endpoint}/v1/batch and its 200 response. Within v1 each side may add optional fields, and the other side ignores fields it doesn't know.",
+  "$defs": {
+    "Batch": {
+      "title": "Batch",
+      "description": "The request body: 1 to 100 events and at most 500 KB per request (more is a 413). Each event is at most 32 KB; a bigger one is rejected on its own as bad_envelope.",
+      "type": "object",
+      "required": ["sent_at", "events"],
+      "properties": {
+        "sent_at": {
+          "description": "The sender's clock at send time, so the collector can correct for clock skew: corrected timestamp = received_at - (sent_at - timestamp).",
+          "type": "string",
+          "format": "date-time"
+        },
+        "events_dropped": {
+          "description": "Events the SDK threw away because its queue was full, since the last batch it sent.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "events": {
+          "description": "Never empty: a sender with nothing queued sends nothing. events_dropped rides on the next batch, and a full queue always has events to send.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": { "$ref": "event.schema.json" }
+        }
+      }
+    },
+    "BatchResponse": {
+      "title": "BatchResponse",
+      "description": "The 200 response. Each event is judged on its own, so one bad event doesn't sink the batch. Every event in the batch is counted exactly once: accepted + duplicates + rejected.length equals the number of events sent.",
+      "type": "object",
+      "required": ["accepted", "duplicates", "rejected"],
+      "properties": {
+        "accepted": {
+          "description": "Events stored from this batch.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicates": {
+          "description": "Events skipped because their event_id was already stored.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "rejected": {
+          "description": "Events the collector refused. Resending them can't fix them, so senders drop them.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/Rejection" }
+        }
+      }
+    },
+    "Rejection": {
+      "title": "Rejection",
+      "type": "object",
+      "required": ["event_id", "reason", "detail"],
+      "properties": {
+        "event_id": {
+          "description": "The rejected event's event_id, or null when it didn't have a usable one.",
+          "type": ["string", "null"]
+        },
+        "reason": { "$ref": "#/$defs/RejectionReason" },
+        "detail": {
+          "description": "A human-readable explanation, for debug logs.",
+          "type": "string"
+        }
+      }
+    },
+    "RejectionReason": {
+      "title": "RejectionReason",
+      "description": "Why an event was rejected. personal_data is the collector's safety-net check, e.g. a string value containing an email address; the tracking plan is the main protection. Senders must treat a reason they don't know like any other rejection: drop the event, and log it in debug mode.",
+      "type": "string",
+      "enum": ["bad_envelope", "bad_timestamp", "personal_data", "unknown_event", "bad_property"]
+    }
+  }
+}
