@@ -25,7 +25,7 @@
       "format": "uuid"
     },
     "name": {
-      "description": "object_action in the past tense, e.g. csv_exported.",
+      "description": "object_action in the past tense, e.g. csv_exported. It needs at least one underscore, so signup is invalid on purpose: use signup_completed.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)+$",
       "maxLength": 64

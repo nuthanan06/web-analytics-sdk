@@ -6,7 +6,7 @@
   "$defs": {
     "Batch": {
       "title": "Batch",
-      "description": "The request body. At most 100 events and 500 KB per request, and at most 32 KB per event.",
+      "description": "The request body: 1 to 100 events and at most 500 KB per request (more is a 413). Each event is at most 32 KB; a bigger one is rejected on its own as bad_envelope.",
       "type": "object",
       "required": ["sent_at", "events"],
       "properties": {
@@ -22,7 +22,9 @@
           "default": 0
         },
         "events": {
+          "description": "Never empty: a sender with nothing queued sends nothing. events_dropped rides on the next batch, and a full queue always has events to send.",
           "type": "array",
+          "minItems": 1,
           "maxItems": 100,
           "items": { "$ref": "event.schema.json" }
         }
@@ -30,7 +32,7 @@
     },
     "BatchResponse": {
       "title": "BatchResponse",
-      "description": "The 200 response. Each event is judged on its own, so one bad event doesn't sink the batch.",
+      "description": "The 200 response. Each event is judged on its own, so one bad event doesn't sink the batch. Every event in the batch is counted exactly once: accepted + duplicates + rejected.length equals the number of events sent.",
       "type": "object",
       "required": ["accepted", "duplicates", "rejected"],
       "properties": {
