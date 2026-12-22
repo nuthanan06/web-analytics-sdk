@@ -58,3 +58,7 @@ cd stub-collector && uv run python -m stub_collector
 ```
 
 See [`stub-collector/README.md`](stub-collector/README.md) for its configuration, debug endpoints and fault injection.
+
+## Releasing
+
+Change `version` in `packages/js-sdk/package.json` and `SDK_VERSION` in `packages/js-sdk/src/version.ts` together (a test fails if they differ), and merge to main. Once CI passes there, the Release workflow tags the commit `v<version>` and publishes a GitHub release with notes generated from the PRs merged since the last one. Merges that don't change the version don't release anything.
