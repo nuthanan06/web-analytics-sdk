@@ -25,6 +25,7 @@ From these, `npm run generate` writes:
 
 - TypeScript types to `packages/js-sdk/src/generated/`
 - `TypedDict`s to `packages/py-sdk/src/web_analytics/_generated/`, so the server SDK needs no Pydantic
+- Pydantic models to `stub-collector/stub_collector/generated/`, which the stub validates with
 
 CI fails if the generated files don't match `schema/`.
 

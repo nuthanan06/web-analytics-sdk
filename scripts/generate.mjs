@@ -2,6 +2,7 @@
 //
 //   TypeScript types  -> packages/js-sdk/src/generated/
 //   TypedDicts        -> packages/py-sdk/src/web_analytics/_generated/  (no runtime dependency)
+//   Pydantic models   -> stub-collector/stub_collector/generated/      (validation)
 //
 // Run `npm run generate` after changing schema/. CI runs it and fails if the output changed.
 
@@ -110,6 +111,18 @@ const codegen = (outDir, modelArgs) => {
 codegen(join(root, "packages/py-sdk/src/web_analytics/_generated"), [
   "--output-model-type",
   "typing.TypedDict",
+]);
+codegen(join(root, "stub-collector/stub_collector/generated"), [
+  "--output-model-type",
+  "pydantic_v2.BaseModel",
+  // Receivers ignore fields they don't know within v1 (see event.schema.json). Explicit, so
+  // the collector stays lenient even if a schema object is ever closed again.
+  "--extra-fields",
+  "ignore",
+  "--use-annotated",
+  "--field-constraints",
+  "--output-datetime-class",
+  "AwareDatetime",
 ]);
 
 rmSync(pySchemaDir, { recursive: true, force: true });
