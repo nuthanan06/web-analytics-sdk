@@ -122,11 +122,120 @@ describe("createClient().track", () => {
   });
 
   it("never rejects, even when the transport does", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const client = createClient({
       ...config,
       transport: { send: () => Promise.reject(new TypeError("Failed to fetch")) },
     });
     await expect(client.track("csv_exported")).resolves.toBeUndefined();
+  });
+});
+
+describe("delivery problems", () => {
+  const silencedWarn = () => vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const messages = (warning: ReturnType<typeof silencedWarn>) =>
+    warning.mock.calls.map((call) => String(call[0]));
+
+  /** Answers 200 and rejects every event in the batch. */
+  const rejectEverything = memoryTransport((request) => ({
+    status: 200,
+    body: {
+      accepted: 0,
+      duplicates: 0,
+      rejected: request.batch.events.map((event) => ({
+        event_id: event.event_id,
+        reason: "bad_envelope",
+        detail: "name: should match the object_action pattern",
+      })),
+    },
+  }));
+
+  it("warns once when the collector answers 401, across two events", async () => {
+    const warning = silencedWarn();
+    const client = createClient({
+      ...config,
+      transport: memoryTransport(() => ({ status: 401, body: null })),
+    });
+
+    await client.track("csv_exported");
+    await client.track("csv_exported");
+
+    expect(messages(warning)).toEqual([
+      "[web-analytics-sdk] the collector answered 401, so the event was dropped.",
+    ]);
+  });
+
+  it("warns once more for each different status", async () => {
+    const warning = silencedWarn();
+    const statuses = [500, 401, 500];
+    const client = createClient({
+      ...config,
+      transport: memoryTransport(() => ({ status: statuses.shift() ?? 200, body: null })),
+    });
+
+    for (let i = 0; i < 3; i++) await client.track("csv_exported");
+
+    expect(messages(warning)).toEqual([
+      "[web-analytics-sdk] the collector answered 500, so the event was dropped.",
+      "[web-analytics-sdk] the collector answered 401, so the event was dropped.",
+    ]);
+  });
+
+  it("warns once on a network error, with its message, and still resolves", async () => {
+    const warning = silencedWarn();
+    const client = createClient({
+      ...config,
+      transport: memoryTransport(() => {
+        throw new TypeError("Failed to fetch");
+      }),
+    });
+
+    await expect(client.track("csv_exported")).resolves.toBeUndefined();
+    await expect(client.track("csv_exported")).resolves.toBeUndefined();
+
+    expect(messages(warning)).toEqual([
+      "[web-analytics-sdk] sending failed (Failed to fetch), so the event was dropped.",
+    ]);
+  });
+
+  it("logs nothing about rejections when debug is off", async () => {
+    const warning = silencedWarn();
+    await createClient({ ...config, transport: rejectEverything }).track("csv_exported");
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it("logs each rejected event with its name, reason and detail when debug is on", async () => {
+    const warning = silencedWarn();
+    await createClient({ ...config, transport: rejectEverything, debug: true }).track(
+      "csv_exported",
+    );
+    expect(messages(warning)).toEqual([
+      "[web-analytics-sdk] the collector rejected csv_exported: bad_envelope (name: should match the object_action pattern)",
+    ]);
+  });
+
+  it("logs nothing for a 200 with no rejections, even with debug on", async () => {
+    const warning = silencedWarn();
+    await createClient({ ...config, transport: memoryTransport(), debug: true }).track(
+      "csv_exported",
+    );
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no body", null],
+    ["not an object", "ok"],
+    ["rejected not a list", { rejected: "none" }],
+    ["malformed rejection", { rejected: [{ reason: 42 }] }],
+  ])("ignores a 200 body it can't read (%s)", async (_case, body) => {
+    const warning = silencedWarn();
+    const client = createClient({
+      ...config,
+      transport: memoryTransport(() => ({ status: 200, body })),
+      debug: true,
+    });
+    await expect(client.track("csv_exported")).resolves.toBeUndefined();
+    expect(warning).not.toHaveBeenCalled();
   });
 });
 
