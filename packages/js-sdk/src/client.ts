@@ -3,6 +3,7 @@ import { buildEvent, type EventState, type Target } from "./event.js";
 import type { Batch, Rejection } from "./generated/collector.js";
 import type { Properties, Traits } from "./generated/event.js";
 import { createSessions } from "./session.js";
+import { trackProblem } from "./shape.js";
 import { fetchTransport, type Transport } from "./transport.js";
 import { warn } from "./warn.js";
 
@@ -53,6 +54,7 @@ export function createClient(config: ClientConfig): Client {
   const warnedStatuses = new Set<number>();
   let warnedSendError = false;
   let warnedBadTarget = false;
+  const warnedProblems = new Set<string>();
   const identity: Omit<EventState, "sessionId"> = {
     userId: null,
     traits: undefined,
@@ -86,6 +88,15 @@ export function createClient(config: ClientConfig): Client {
 
     async track(name, properties = {}, options = {}) {
       try {
+        // Drop an event the collector would reject, instead of sending it.
+        const problem = trackProblem(name, properties);
+        if (problem) {
+          if (!warnedProblems.has(problem)) {
+            warnedProblems.add(problem);
+            warn(`track() was dropped: ${problem}.`);
+          }
+          return;
+        }
         const target = checkedTarget((options as TrackOptions | null)?.target, (problem) => {
           if (warnedBadTarget) return;
           warnedBadTarget = true;
