@@ -43,9 +43,13 @@ beforeAll(async () => {
   await Promise.race([waitForHealthy(`${endpoint}/healthz`, 90_000), failed]);
 }, 120_000);
 
-afterAll(() => {
-  stub?.removeAllListeners("exit");
-  stub?.kill();
+afterAll(async () => {
+  if (!stub || stub.exitCode !== null) return;
+  stub.removeAllListeners("exit");
+  // Wait for it to shut down, so no stub outlives the test run.
+  const exited = new Promise((resolve) => stub?.once("exit", resolve));
+  stub.kill();
+  await exited;
 });
 
 describe("against the stub collector", () => {
