@@ -9,9 +9,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   createClient,
   fetchTransport,
+  identify,
   init,
   SDK_VERSION,
   track,
+  type AnalyticsEvent,
   type BatchResponse,
   type Transport,
 } from "../src/index.js";
@@ -53,7 +55,7 @@ afterAll(async () => {
 });
 
 describe("against the stub collector", () => {
-  it('track("hello") reaches the stub, which rejects the name for having no underscore', async () => {
+  it("an event the SDK sends but the stub rejects comes back as a rejection", async () => {
     const responses: unknown[] = [];
     const fetching = fetchTransport();
     const recording: Transport = {
@@ -64,37 +66,48 @@ describe("against the stub collector", () => {
       },
     };
 
-    await createClient({ endpoint, writeKey: "wk_test", transport: recording }).track("hello");
+    // The SDK doesn't strip personal data yet, so this reaches the stub, which rejects it.
+    await createClient({ endpoint, writeKey: "wk_test", transport: recording }).track(
+      "search_submitted",
+      { query: "invite ada@example.com" },
+    );
 
     expect(responses).toHaveLength(1);
     expect(responses[0]).toMatchObject({ status: 200 });
     const body = (responses[0] as { body: BatchResponse }).body;
     expect(body.accepted).toBe(0);
     expect(body.rejected).toHaveLength(1);
-    expect(body.rejected[0]?.reason).toBe("bad_envelope");
-    expect(body.rejected[0]?.detail).toContain("name");
+    expect(body.rejected[0]?.reason).toBe("personal_data");
+    expect(body.rejected[0]?.detail).toBe("properties.query: contains an email address");
   });
 
-  it("init() then track() stores the event at the stub", async () => {
-    init({ endpoint, writeKey: "wk_test" });
-    await track("hello_sent", { greeting: "hi", count: 1 });
+  it("init(), identify() and track() store a full envelope at the stub", async () => {
+    init({ endpoint, writeKey: "wk_test", appVersion: "1.4.2" });
+    identify("u_123", { role: "admin" });
+    await track("delegate_assigned", { count: 1 }, { target: { type: "delegate", id: "d_456" } });
 
     const stored = await storedEvents();
-    const event = stored.find((e) => e.name === "hello_sent");
+    const event = stored.find((e) => e.name === "delegate_assigned");
     expect(event).toMatchObject({
-      name: "hello_sent",
+      name: "delegate_assigned",
       source: "client",
+      user_id: "u_123",
+      target_type: "delegate",
+      target_id: "d_456",
       schema_version: 1,
-      context: { sdk_version: SDK_VERSION },
-      properties: { greeting: "hi", count: 1 },
+      context: { sdk_version: SDK_VERSION, app_version: "1.4.2", traits: { role: "admin" } },
+      properties: { count: 1 },
     });
+    expect(event?.session_id).toEqual(expect.any(String));
     expect(event?.received_at).toEqual(expect.any(String));
   });
 });
 
-async function storedEvents(): Promise<{ name: string; received_at?: string }[]> {
+type StoredEvent = AnalyticsEvent & { received_at?: string };
+
+async function storedEvents(): Promise<StoredEvent[]> {
   const response = await fetch(`${endpoint}/debug/events`);
-  const body = (await response.json()) as { events: { name: string; received_at?: string }[] };
+  const body = (await response.json()) as { events: StoredEvent[] };
   return body.events;
 }
 
