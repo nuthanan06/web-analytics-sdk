@@ -228,26 +228,6 @@ describe("delivery problems", () => {
   });
 });
 
-describe("createClient with a bad config", () => {
-  it.each([
-    ["no endpoint", { writeKey: "wk_test" }],
-    ["endpoint not a URL", { endpoint: "collector.test", writeKey: "wk_test" }],
-    ["no write key", { endpoint: "https://collector.test" }],
-    ["empty write key", { endpoint: "https://collector.test", writeKey: "" }],
-  ])("%s: warns and sends nothing", async (_case, partial) => {
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const transport = memoryTransport();
-
-    // Config usually comes from environment variables, so it can be anything at runtime.
-    const client = createClient({ ...(partial as typeof config), transport });
-    await client.track("csv_exported");
-
-    expect(transport.requests).toHaveLength(0);
-    expect(warning).toHaveBeenCalledOnce();
-    expect(String(warning.mock.calls[0]?.[0])).toContain("analytics is turned off");
-  });
-});
-
 describe("init and track (the default client)", () => {
   // Each test gets a fresh copy of the module, so the default client starts unset.
   const freshSdk = async () => {

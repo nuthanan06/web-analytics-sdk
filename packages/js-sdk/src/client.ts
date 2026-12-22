@@ -1,4 +1,5 @@
 import { containsEmail, isStringOfLength } from "./checks.js";
+import { checkConfig } from "./config.js";
 import { buildEvent, type EventState, type Target } from "./event.js";
 import type { Batch, Rejection } from "./generated/collector.js";
 import type { Properties, Traits } from "./generated/event.js";
@@ -40,16 +41,26 @@ export interface Client {
   reset(): void;
 }
 
-/** Make a client. With a bad config it warns once and returns a client that sends nothing. */
-export function createClient(config: ClientConfig): Client {
-  const problem = configProblem(config);
-  if (problem) {
-    warn(`${problem}, so analytics is turned off.`);
-    return { identify: () => undefined, track: () => Promise.resolve(), reset: () => undefined };
-  }
+/**
+ * The null object: a client that does nothing, used when the config can't work. Apps can call it
+ * like any other client, so they never need `if (analytics)` checks.
+ */
+export const noopClient: Client = Object.freeze({
+  identify: () => undefined,
+  track: () => Promise.resolve(),
+  reset: () => undefined,
+});
 
-  const url = `${config.endpoint.replace(/\/+$/, "")}/v1/batch`;
-  const transport = config.transport ?? fetchTransport();
+/**
+ * Make a client. With a config that can't work (no endpoint or write key, say), it warns once
+ * and returns `noopClient`, so the app runs normally without a collector.
+ */
+export function createClient(config: ClientConfig): Client {
+  const checked = checkConfig(config);
+  if (!checked) return noopClient;
+
+  const url = checked.batchUrl;
+  const transport = checked.transport ?? fetchTransport();
   // Failures warn once per kind, so a collector that's down doesn't flood the console.
   const warnedStatuses = new Set<number>();
   let warnedSendError = false;
@@ -58,7 +69,7 @@ export function createClient(config: ClientConfig): Client {
   const identity: Omit<EventState, "sessionId"> = {
     userId: null,
     traits: undefined,
-    appVersion: checkedAppVersion(config),
+    appVersion: checked.appVersion,
   };
   const sessions = createSessions();
 
@@ -109,7 +120,7 @@ export function createClient(config: ClientConfig): Client {
             buildEvent(name, properties, target, { ...identity, sessionId: sessions.current() }),
           ],
         };
-        const response = await transport.send({ url, writeKey: config.writeKey, batch });
+        const response = await transport.send({ url, writeKey: checked.writeKey, batch });
         // No retries yet: whatever went wrong, the event is dropped.
         if (response.status !== 200) {
           if (!warnedStatuses.has(response.status)) {
@@ -118,7 +129,7 @@ export function createClient(config: ClientConfig): Client {
           }
           return;
         }
-        if (config.debug) logRejections(batch, response.body);
+        if (checked.debug) logRejections(batch, response.body);
       } catch (error) {
         if (!warnedSendError) {
           warnedSendError = true;
@@ -155,24 +166,6 @@ function isRejection(value: unknown): value is Rejection {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function configProblem(config: ClientConfig): string | undefined {
-  // Checked at runtime because the values usually come from environment variables.
-  const { endpoint, writeKey } = config as Partial<Record<keyof ClientConfig, unknown>>;
-  if (typeof endpoint !== "string" || !/^https?:\/\/[^/]/.test(endpoint)) {
-    return "endpoint must be an http(s) URL";
-  }
-  if (typeof writeKey !== "string" || writeKey === "") return "writeKey is missing";
-  return undefined;
-}
-
-function checkedAppVersion(config: ClientConfig): string | undefined {
-  const { appVersion } = config as { appVersion?: unknown };
-  if (appVersion === undefined) return undefined;
-  if (isStringOfLength(appVersion, 1, 64)) return appVersion;
-  warn("appVersion must be 1 to 64 characters, so events are sent without it.");
-  return undefined;
 }
 
 /**
