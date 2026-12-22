@@ -2,7 +2,7 @@
 
 export type * from "./generated/event.js";
 export type * from "./generated/collector.js";
-export { createClient } from "./client.js";
+export { createClient, noopClient } from "./client.js";
 export type { Client, ClientConfig, TrackOptions } from "./client.js";
 export { identify, init, reset, track } from "./default-client.js";
 export type { Target } from "./event.js";
