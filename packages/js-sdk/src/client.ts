@@ -51,7 +51,7 @@ export function createClient(config: ClientConfig): Client {
   // Failures warn once per kind, so a collector that's down doesn't flood the console.
   const warnedStatuses = new Set<number>();
   let warnedSendError = false;
-  const state: EventState = {
+  const eventState: EventState = {
     userId: null,
     traits: undefined,
     appVersion: checkedAppVersion(config),
@@ -67,15 +67,16 @@ export function createClient(config: ClientConfig): Client {
         warn("identify() was passed an email; pass the app's own user ID instead. It was ignored.");
         return;
       }
-      const sameUser = userId === state.userId;
-      state.userId = userId;
+      const sameUser = userId === eventState.userId;
+      eventState.userId = userId;
       // Traits replace the old ones; identifying the same user again without traits keeps them.
-      state.traits = traits === undefined && sameUser ? state.traits : checkedTraits(traits);
+      eventState.traits =
+        traits === undefined && sameUser ? eventState.traits : checkedTraits(traits);
     },
 
     reset() {
-      state.userId = null;
-      state.traits = undefined;
+      eventState.userId = null;
+      eventState.traits = undefined;
     },
 
     async track(name, properties = {}, options = {}) {
@@ -83,7 +84,7 @@ export function createClient(config: ClientConfig): Client {
         const batch: Batch = {
           sent_at: new Date().toISOString(),
           events_dropped: 0,
-          events: [buildEvent(name, properties, options.target, state)],
+          events: [buildEvent(name, properties, options.target, eventState)],
         };
         const response = await transport.send({ url, writeKey: config.writeKey, batch });
         // No retries yet: whatever went wrong, the event is dropped.

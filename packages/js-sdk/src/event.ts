@@ -20,18 +20,18 @@ export function buildEvent(
   name: string,
   properties: Properties,
   target: Target | undefined,
-  state: EventState,
+  eventState: EventState,
 ): AnalyticsEvent {
   const context: Context = { sdk_version: SDK_VERSION };
-  if (state.appVersion !== undefined) context.app_version = state.appVersion;
+  if (eventState.appVersion !== undefined) context.app_version = eventState.appVersion;
   const viewport = currentViewport();
   if (viewport) context.viewport = viewport;
-  if (state.traits) context.traits = { ...state.traits };
+  if (eventState.traits) context.traits = { ...eventState.traits };
   return {
     event_id: uuid(),
     name,
     source: "client",
-    user_id: state.userId,
+    user_id: eventState.userId,
     // Sessions come in the next PR.
     session_id: null,
     target_type: target?.type ?? null,
