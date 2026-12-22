@@ -51,6 +51,7 @@ export function createClient(config: ClientConfig): Client {
   // Failures warn once per kind, so a collector that's down doesn't flood the console.
   const warnedStatuses = new Set<number>();
   let warnedSendError = false;
+  let warnedBadTarget = false;
   const eventState: EventState = {
     userId: null,
     traits: undefined,
@@ -69,9 +70,11 @@ export function createClient(config: ClientConfig): Client {
       }
       const sameUser = userId === eventState.userId;
       eventState.userId = userId;
+      // Apps calling from JavaScript may pass null; it means no traits, like undefined.
+      const given = (traits as Traits | null | undefined) ?? undefined;
       // Traits replace the old ones; identifying the same user again without traits keeps them.
       eventState.traits =
-        traits === undefined && sameUser ? eventState.traits : checkedTraits(traits);
+        given === undefined && sameUser ? eventState.traits : checkedTraits(given);
     },
 
     reset() {
@@ -81,10 +84,15 @@ export function createClient(config: ClientConfig): Client {
 
     async track(name, properties = {}, options = {}) {
       try {
+        const target = checkedTarget((options as TrackOptions | null)?.target, (problem) => {
+          if (warnedBadTarget) return;
+          warnedBadTarget = true;
+          warn(`track() was sent without its target: ${problem}.`);
+        });
         const batch: Batch = {
           sent_at: new Date().toISOString(),
           events_dropped: 0,
-          events: [buildEvent(name, properties, options.target, eventState)],
+          events: [buildEvent(name, properties, target, eventState)],
         };
         const response = await transport.send({ url, writeKey: config.writeKey, batch });
         // No retries yet: whatever went wrong, the event is dropped.
@@ -152,9 +160,38 @@ function checkedAppVersion(config: ClientConfig): string | undefined {
   return undefined;
 }
 
+/**
+ * The target to send, or undefined when there's none. A target that would break the schema is
+ * left out (the event is still sent) and reported to `onProblem`. A null target means none.
+ */
+function checkedTarget(
+  target: Target | null | undefined,
+  onProblem: (problem: string) => void,
+): Target | undefined {
+  if (target === undefined || target === null) return undefined;
+  const { type, id } = target as { type?: unknown; id?: unknown };
+  if (typeof type !== "string" || type.length > 64 || !/^[a-z][a-z0-9_]*$/.test(type)) {
+    onProblem("target.type must be snake_case, up to 64 characters (e.g. delegate)");
+    return undefined;
+  }
+  if (!isStringOfLength(id, 1, 128)) {
+    onProblem("target.id must be a string of 1 to 128 characters");
+    return undefined;
+  }
+  if (containsEmail(id)) {
+    onProblem("target.id contains an email; pass the thing's ID, never a name or email");
+    return undefined;
+  }
+  return { type, id };
+}
+
 /** Only the allowed traits, and only valid values: role, 1 to 64 characters. */
 function checkedTraits(traits: Traits | undefined): Traits | undefined {
   if (traits === undefined) return undefined;
+  if (typeof traits !== "object") {
+    warn("identify() traits must be an object like { role }, so they were left out.");
+    return undefined;
+  }
   const { role } = traits as { role?: unknown };
   if (role === undefined) return undefined;
   if (isStringOfLength(role, 1, 64)) return { role };

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClient } from "../src/index.js";
+import { createClient, type Target } from "../src/index.js";
 import { memoryTransport } from "../src/testing.js";
 import { expectMatchesSchema } from "./schema.js";
 
@@ -114,6 +114,49 @@ describe("identify", () => {
   });
 });
 
+describe("identify with null traits", () => {
+  it("gives a new user no traits", async () => {
+    const { transport, client } = setup();
+
+    client.identify("u_123", { role: "admin" });
+    client.identify("u_456", null as unknown as undefined);
+    await client.track("csv_exported");
+
+    expect(transport.events[0]?.user_id).toBe("u_456");
+    expect(transport.events[0]?.context).not.toHaveProperty("traits");
+    expectMatchesSchema(transport.events[0]);
+  });
+
+  it("keeps the same user's traits", async () => {
+    const { transport, client } = setup();
+
+    client.identify("u_123", { role: "admin" });
+    client.identify("u_123", null as unknown as undefined);
+    await client.track("csv_exported");
+
+    expect(transport.events[0]?.context.traits).toEqual({ role: "admin" });
+    expectMatchesSchema(transport.events[0]);
+  });
+
+  it.each([
+    ["null", null],
+    ["a string", "admin"],
+    ["a number", 7],
+    ["an array", ["admin"]],
+  ])("never throws, with %s as traits", async (_case, traits) => {
+    silencedWarn();
+    const { transport, client } = setup();
+
+    expect(() => {
+      client.identify("u_123", traits as unknown as undefined);
+    }).not.toThrow();
+    await client.track("csv_exported");
+
+    expect(transport.events[0]?.user_id).toBe("u_123");
+    expectMatchesSchema(transport.events[0]);
+  });
+});
+
 describe("reset", () => {
   it("forgets the user and traits", async () => {
     const { transport, client } = setup();
@@ -141,6 +184,85 @@ describe("track's target option", () => {
     const { transport, client } = setup();
     await client.track("csv_exported");
     expect(transport.events[0]).toMatchObject({ target_type: null, target_id: null });
+  });
+});
+
+describe("track's target option, when it's wrong", () => {
+  it.each([
+    [
+      "a numeric id",
+      { type: "delegate", id: 456 },
+      "target.id must be a string of 1 to 128 characters",
+    ],
+    [
+      "an email as the id",
+      { type: "delegate", id: "ada@example.com" },
+      "target.id contains an email",
+    ],
+    ["a missing id", { type: "delegate" }, "target.id must be a string of 1 to 128 characters"],
+    [
+      "an empty id",
+      { type: "delegate", id: "" },
+      "target.id must be a string of 1 to 128 characters",
+    ],
+    ["an id over 128 characters", { type: "delegate", id: "d".repeat(129) }, "target.id must be"],
+    [
+      "a badly formatted type",
+      { type: "Delegate Record", id: "d_456" },
+      "target.type must be snake_case",
+    ],
+    [
+      "a type over 64 characters",
+      { type: "d".repeat(65), id: "d_456" },
+      "target.type must be snake_case",
+    ],
+    ["a missing type", { id: "d_456" }, "target.type must be snake_case"],
+    ["a string instead of an object", "delegate", "target.type must be snake_case"],
+  ])("%s: sends the event without a target, with a warning", async (_case, target, expected) => {
+    const warning = silencedWarn();
+    const { transport, client } = setup();
+
+    await client.track("delegate_assigned", { count: 1 }, { target: target as Target });
+
+    expect(transport.events).toHaveLength(1);
+    expect(transport.events[0]).toMatchObject({
+      target_type: null,
+      target_id: null,
+      properties: { count: 1 },
+    });
+    expectMatchesSchema(transport.events[0]);
+    expect(warning).toHaveBeenCalledOnce();
+    expect(String(warning.mock.calls[0]?.[0])).toContain(
+      `track() was sent without its target: ${expected}`,
+    );
+  });
+
+  it("warns once per client, however many events have a bad target", async () => {
+    const warning = silencedWarn();
+    const { transport, client } = setup();
+
+    await client.track(
+      "delegate_assigned",
+      {},
+      { target: { type: "delegate", id: 456 as unknown as string } },
+    );
+    await client.track("delegate_assigned", {}, { target: { type: "Delegate", id: "d_1" } });
+    await client.track("delegate_assigned", {}, { target: { type: "delegate", id: "d_2" } });
+
+    expect(warning).toHaveBeenCalledOnce();
+    expect(transport.events.map((event) => event.target_id)).toEqual([null, null, "d_2"]);
+    for (const event of transport.events) expectMatchesSchema(event);
+  });
+
+  it("treats a null target as no target, without a warning", async () => {
+    const warning = silencedWarn();
+    const { transport, client } = setup();
+
+    await client.track("csv_exported", {}, { target: null as unknown as Target });
+
+    expect(transport.events[0]).toMatchObject({ target_type: null, target_id: null });
+    expectMatchesSchema(transport.events[0]);
+    expect(warning).not.toHaveBeenCalled();
   });
 });
 
