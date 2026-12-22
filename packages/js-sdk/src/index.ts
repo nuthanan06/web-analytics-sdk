@@ -1,13 +1,11 @@
-// Browser SDK entry point. The public API (init, identify, track, page, flush, reset)
-// arrives in later steps; for now this exposes the contract types generated from schema/.
+// Browser SDK entry point. More of the public API (identify, page, flush, reset) arrives in
+// later steps.
 
 export type * from "./generated/event.js";
 export type * from "./generated/collector.js";
+export { createClient } from "./client.js";
+export type { Client, ClientConfig } from "./client.js";
+export { init, track } from "./default-client.js";
 export { fetchTransport } from "./transport.js";
 export type { Transport, TransportRequest, TransportResponse } from "./transport.js";
-
-/** The envelope version this SDK sends. */
-export const SCHEMA_VERSION = 1 as const;
-
-/** This SDK's version, sent as context.sdk_version. */
-export const SDK_VERSION = "0.0.0";
+export { SCHEMA_VERSION, SDK_VERSION } from "./version.js";
