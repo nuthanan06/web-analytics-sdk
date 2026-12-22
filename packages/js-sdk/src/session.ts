@@ -30,7 +30,7 @@ export function createSessions(): Sessions {
     const storage = sessionStorageOrUndefined();
     if (!storage) return inMemory;
     try {
-      return parse(storage.getItem(STORAGE_KEY));
+      return parse(storage.getItem(STORAGE_KEY)) ?? inMemory;
     } catch {
       return inMemory;
     }

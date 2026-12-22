@@ -136,6 +136,21 @@ describe("sessions", () => {
     expect(second).toBe(first);
   });
 
+  it("keeps the session when sessionStorage is full", async () => {
+    const storage = fakeStorage();
+    storage.setItem = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    vi.stubGlobal("sessionStorage", storage);
+    const { transport, client } = setup();
+
+    const first = await sessionOfNextEvent(client, transport);
+    const second = await sessionOfNextEvent(client, transport);
+
+    expect(first).toMatch(UUID);
+    expect(second).toBe(first);
+  });
+
   it("keeps working when sessionStorage throws", async () => {
     const storage = fakeStorage();
     storage.getItem = () => {
