@@ -27,7 +27,16 @@ export function prepareEvent(call: TrackCall, client: PrepareContext): Analytics
   const target = checkedTarget(call.target, client);
   const event = buildEvent(call.name, call.properties, target, client.eventState());
   removePersonalData(event, client.warnOnce);
-  return event;
+  return checkSize(event, client) ? event : undefined;
+}
+
+/** The collector rejects a bigger event, counted in UTF-8 bytes of compact JSON. */
+export const MAX_EVENT_BYTES = 32 * 1024;
+const utf8 = new TextEncoder();
+
+/** An event's size as the collector counts it: compact JSON, in UTF-8 bytes. */
+export function eventBytes(event: AnalyticsEvent): number {
+  return utf8.encode(JSON.stringify(event)).length;
 }
 
 /** Drop an event the collector would reject for its name or properties. */
@@ -58,4 +67,15 @@ function checkedTarget(
   if (problem === undefined) return { type: type as string, id: id as string };
   client.warnOnce("target", `track() was sent without its target: ${problem}.`);
   return undefined;
+}
+
+/** Drop an event the collector would reject for its size. Runs last, after emails are removed. */
+function checkSize(event: AnalyticsEvent, client: PrepareContext): boolean {
+  const bytes = eventBytes(event);
+  if (bytes <= MAX_EVENT_BYTES) return true;
+  client.warnOnce(
+    `size:${event.name}`,
+    `${event.name} was dropped: it's ${String(bytes)} bytes, over the collector's limit of ${String(MAX_EVENT_BYTES)}. Send fewer or shorter properties.`,
+  );
+  return false;
 }

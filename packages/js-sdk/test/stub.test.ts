@@ -7,6 +7,8 @@ import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildEvent } from "../src/event.js";
+import { MAX_EVENT_BYTES } from "../src/prepare.js";
+import { freshState, propertiesOfSize } from "./sizes.js";
 import {
   createClient,
   fetchTransport,
@@ -78,6 +80,38 @@ describe("against the stub collector", () => {
         event_id: event.event_id,
         reason: "personal_data",
         detail: "properties.query: contains an email address",
+      },
+    ]);
+  });
+
+  it("the stub counts an event's size as the SDK does", async () => {
+    // "é" is 2 bytes in UTF-8, so this fails if either side counts characters or escapes.
+    const atLimit = buildEvent(
+      "note_saved",
+      propertiesOfSize(MAX_EVENT_BYTES, "é"),
+      undefined,
+      freshState,
+    );
+    const over = buildEvent(
+      "note_saved",
+      propertiesOfSize(MAX_EVENT_BYTES + 1, "é"),
+      undefined,
+      freshState,
+    );
+    const response = await fetchTransport().send({
+      url: `${endpoint}/v1/batch`,
+      writeKey: "wk_test",
+      batch: { sent_at: new Date().toISOString(), events_dropped: 0, events: [atLimit, over] },
+    });
+
+    expect(response.status).toBe(200);
+    const body = response.body as BatchResponse;
+    expect(body.accepted).toBe(1);
+    expect(body.rejected).toEqual([
+      {
+        event_id: over.event_id,
+        reason: "bad_envelope",
+        detail: "event is 32769 bytes; the limit is 32768",
       },
     ]);
   });
