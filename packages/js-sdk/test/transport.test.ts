@@ -93,4 +93,26 @@ describe("memoryTransport", () => {
     const transport = memoryTransport(() => ({ status: 500, body: null }));
     await expect(transport.send(request)).resolves.toEqual({ status: 500, body: null });
   });
+
+  it("turns a respond that throws into a rejection, like fetch on a network error", async () => {
+    const transport = memoryTransport(() => {
+      throw new TypeError("Failed to fetch");
+    });
+
+    let sending: Promise<unknown> | undefined;
+    expect(() => (sending = transport.send(request))).not.toThrow();
+    await expect(sending).rejects.toThrow("Failed to fetch");
+    expect(transport.requests).toHaveLength(1);
+  });
+
+  it("records a copy, so changing the request later doesn't change the record", async () => {
+    const transport = memoryTransport();
+    const sent: TransportRequest = structuredClone(request);
+
+    await transport.send(sent);
+    sent.batch.events.length = 0;
+
+    expect(transport.events).toHaveLength(1);
+    expect(transport.requests[0]).toEqual(request);
+  });
 });

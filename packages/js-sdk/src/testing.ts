@@ -27,9 +27,11 @@ export function memoryTransport(
     get events() {
       return requests.flatMap((request) => request.batch.events);
     },
-    send(request) {
-      requests.push(request);
-      return Promise.resolve(respond(request));
+    // async, so a respond that throws becomes a rejected promise, as fetch does on a network
+    // error. The record is a copy, so a queue that reuses or empties its arrays can't change it.
+    async send(request) {
+      requests.push(structuredClone(request));
+      return respond(request);
     },
   };
 }
