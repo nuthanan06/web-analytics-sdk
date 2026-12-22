@@ -26,13 +26,17 @@ MAX_BATCH_BYTES = 500 * 1024
 @dataclass(frozen=True)
 class StubConfig:
     write_keys: frozenset[str] = frozenset({"wk_test"})
+    known_events: frozenset[str] | None = None
+    """When set, events with any other name are rejected as unknown_event. None accepts every name."""
 
     @classmethod
     def from_env(cls) -> StubConfig:
-        """STUB_WRITE_KEYS: comma-separated write keys to accept (default wk_test)."""
+        """STUB_WRITE_KEYS (comma-separated, default wk_test) and STUB_KNOWN_EVENTS (comma-separated)."""
         keys = _split(os.environ.get("STUB_WRITE_KEYS", "wk_test"))
+        known = os.environ.get("STUB_KNOWN_EVENTS")
         return cls(
             write_keys=frozenset(keys),
+            known_events=frozenset(_split(known)) if known else None,
         )
 
 
@@ -99,7 +103,7 @@ def create_app(config: StubConfig | None = None) -> FastAPI:
         accepted = duplicates = 0
         rejected: list[dict[str, Any]] = []
         for raw in batch.events:
-            verdict = judge(raw)
+            verdict = judge(raw, known_events=config.known_events)
             if not isinstance(verdict, Accepted):
                 rejected.append(verdict.to_json())
             elif verdict.event_id in state.seen:

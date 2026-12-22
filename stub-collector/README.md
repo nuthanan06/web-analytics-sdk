@@ -27,6 +27,8 @@ On a 200, each event is judged on its own:
 | `bad_envelope` | It isn't a JSON object, is over 32 KB, or any envelope field is missing, has the wrong type, or breaks its pattern. Validation is strict, so `"123"` and `123` are different. |
 | `bad_timestamp` | `timestamp` isn't an ISO 8601 string with a time zone. Clock skew is never a rejection: a real collector corrects it with `sent_at`. |
 | `bad_property` | A property is nested or an array, a key isn't snake_case, a string is over 1,024 characters, or there are over 64 properties |
+| `personal_data` | A string property, `user_id`, `target_id` or `page` contains an email address (`page` is URL-decoded first, so `%40` counts as `@`). This is a safety net; the tracking plan is the main protection. |
+| `unknown_event` | `STUB_KNOWN_EVENTS` is set and the name isn't in it |
 
 Fields that v1 doesn't define are ignored, not rejected, so a newer SDK's events still get through. They are also left out of what's stored, so nothing unchecked is kept. An event whose `event_id` is already stored counts as a duplicate and isn't stored again. A `received_at` sent by the client is overwritten.
 
@@ -35,6 +37,7 @@ Fields that v1 doesn't define are ignored, not rejected, so a newer SDK's events
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `STUB_WRITE_KEYS` | `wk_test` | Comma-separated write keys to accept |
+| `STUB_KNOWN_EVENTS` | unset (any name) | Comma-separated event names; any other name is rejected as `unknown_event` |
 
 In tests, call `create_app(StubConfig(...))` instead.
 

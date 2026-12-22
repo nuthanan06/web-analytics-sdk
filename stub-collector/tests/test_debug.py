@@ -26,8 +26,10 @@ def test_delete_debug_events_clears_storage_and_dedupe(
 
 def test_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STUB_WRITE_KEYS", "wk_a, wk_b")
+    monkeypatch.setenv("STUB_KNOWN_EVENTS", "csv_exported,delegate_updated")
     config = StubConfig.from_env()
     assert config.write_keys == frozenset({"wk_a", "wk_b"})
+    assert config.known_events == frozenset({"csv_exported", "delegate_updated"})
 
 
 def test_cors_preflight_allows_the_browser_sdk(client: TestClient) -> None:
