@@ -1,0 +1,96 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Batch } from "../src/index.js";
+import { memoryTransport } from "../src/testing.js";
+import { fetchTransport, type TransportRequest } from "../src/transport.js";
+
+const batch: Batch = {
+  sent_at: "2026-12-22T14:02:15.000Z",
+  events_dropped: 0,
+  events: [
+    {
+      event_id: "6f1c2a8e-3b7d-4c55-9a8e-2d1f0b3c4e5a",
+      name: "csv_exported",
+      source: "client",
+      user_id: null,
+      session_id: null,
+      target_type: null,
+      target_id: null,
+      page: "/delegates",
+      timestamp: "2026-12-22T14:02:11.120Z",
+      schema_version: 1,
+      context: { sdk_version: "0.0.0" },
+      properties: { row_count: 42 },
+    },
+  ],
+};
+const request: TransportRequest = {
+  url: "https://collector.test/v1/batch",
+  writeKey: "wk_test",
+  batch,
+};
+
+describe("fetchTransport", () => {
+  it("POSTs the batch as JSON with the write key", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ accepted: 1 })));
+
+    await fetchTransport(fetchImpl).send(request);
+
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(url).toBe("https://collector.test/v1/batch");
+    expect(init?.method).toBe("POST");
+    expect(init?.headers).toEqual({ "Content-Type": "application/json", "X-Write-Key": "wk_test" });
+    expect(typeof init?.body).toBe("string");
+    expect(JSON.parse(init?.body as string)).toEqual(batch);
+  });
+
+  it("resolves with error statuses instead of throwing", async () => {
+    const fetchImpl = () =>
+      Promise.resolve(Response.json({ error: "rate_limited" }, { status: 429 }));
+    await expect(fetchTransport(fetchImpl).send(request)).resolves.toEqual({
+      status: 429,
+      body: { error: "rate_limited" },
+    });
+  });
+
+  it("gives a null body when the response isn't JSON", async () => {
+    const fetchImpl = () => Promise.resolve(new Response("Bad Gateway", { status: 502 }));
+    await expect(fetchTransport(fetchImpl).send(request)).resolves.toEqual({
+      status: 502,
+      body: null,
+    });
+  });
+
+  it("rejects on a network error", async () => {
+    const fetchImpl = () => Promise.reject(new TypeError("Failed to fetch"));
+    await expect(fetchTransport(fetchImpl).send(request)).rejects.toThrow("Failed to fetch");
+  });
+
+  it("uses the global fetch by default", async () => {
+    const globalFetch = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({})));
+    vi.stubGlobal("fetch", globalFetch);
+    try {
+      await fetchTransport().send(request);
+      expect(globalFetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("memoryTransport", () => {
+  it("records requests and answers like a collector that accepts everything", async () => {
+    const transport = memoryTransport();
+
+    const response = await transport.send(request);
+
+    expect(response).toEqual({ status: 200, body: { accepted: 1, duplicates: 0, rejected: [] } });
+    expect(transport.requests).toEqual([request]);
+    expect(transport.events.map((event) => event.name)).toEqual(["csv_exported"]);
+  });
+
+  it("answers with whatever respond returns", async () => {
+    const transport = memoryTransport(() => ({ status: 500, body: null }));
+    await expect(transport.send(request)).resolves.toEqual({ status: 500, body: null });
+  });
+});
