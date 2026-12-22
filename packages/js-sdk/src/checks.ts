@@ -11,3 +11,12 @@ export function containsEmail(value: string): boolean {
 export function isStringOfLength(value: unknown, min: number, max: number): value is string {
   return typeof value === "string" && value.length >= min && value.length <= max;
 }
+
+/**
+ * The string with any half emoji (an unpaired UTF-16 surrogate, left by cutting text short)
+ * replaced with U+FFFD. Whole emoji are left alone. The collector can't parse half of one and
+ * would answer 400 for the whole batch.
+ */
+export function wellFormed(value: string): string {
+  return value.replace(/\p{Surrogate}/gu, "\uFFFD");
+}

@@ -14,3 +14,15 @@ export function warnOnce(message: string): void {
   warnedOnce.add(message);
   warn(message);
 }
+
+/** Warns once per key, for one client: a repeated problem shouldn't flood the console. */
+export type WarnOncePerKey = (key: string, message: string) => void;
+
+export function createWarnOncePerKey(): WarnOncePerKey {
+  const warned = new Set<string>();
+  return (key, message) => {
+    if (warned.has(key)) return;
+    warned.add(key);
+    warn(message);
+  };
+}

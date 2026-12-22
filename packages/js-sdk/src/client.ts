@@ -1,12 +1,12 @@
 import { containsEmail, isStringOfLength } from "./checks.js";
 import { checkConfig } from "./config.js";
-import { buildEvent, type EventState, type Target } from "./event.js";
+import type { EventState, Target } from "./event.js";
 import type { Batch, Rejection } from "./generated/collector.js";
 import type { Properties, Traits } from "./generated/event.js";
 import { createSessions } from "./session.js";
-import { trackProblem } from "./shape.js";
+import { prepareEvent } from "./prepare.js";
 import { fetchTransport, type Transport } from "./transport.js";
-import { warn } from "./warn.js";
+import { createWarnOncePerKey, warn } from "./warn.js";
 
 export interface ClientConfig {
   /** The collector's base URL, e.g. https://collector.example.com. Batches go to `{endpoint}/v1/batch`. */
@@ -61,11 +61,9 @@ export function createClient(config: ClientConfig): Client {
 
   const url = checked.batchUrl;
   const transport = checked.transport ?? fetchTransport();
-  // Failures warn once per kind, so a collector that's down doesn't flood the console.
-  const warnedStatuses = new Set<number>();
-  let warnedSendError = false;
-  let warnedBadTarget = false;
-  const warnedProblems = new Set<string>();
+  // Each kind of problem warns once per client, so a collector that's down doesn't flood the
+  // console.
+  const warnOnce = createWarnOncePerKey();
   const identity: Omit<EventState, "sessionId"> = {
     userId: null,
     traits: undefined,
@@ -99,42 +97,32 @@ export function createClient(config: ClientConfig): Client {
 
     async track(name, properties = {}, options = {}) {
       try {
-        // Drop an event the collector would reject, instead of sending it.
-        const problem = trackProblem(name, properties);
-        if (problem) {
-          if (!warnedProblems.has(problem)) {
-            warnedProblems.add(problem);
-            warn(`track() was dropped: ${problem}.`);
-          }
-          return;
-        }
-        const target = checkedTarget((options as TrackOptions | null)?.target, (problem) => {
-          if (warnedBadTarget) return;
-          warnedBadTarget = true;
-          warn(`track() was sent without its target: ${problem}.`);
-        });
+        const event = prepareEvent(
+          { name, properties, target: (options as TrackOptions | null)?.target },
+          { eventState: () => ({ ...identity, sessionId: sessions.current() }), warnOnce },
+        );
+        if (!event) return;
         const batch: Batch = {
           sent_at: new Date().toISOString(),
           events_dropped: 0,
-          events: [
-            buildEvent(name, properties, target, { ...identity, sessionId: sessions.current() }),
-          ],
+          events: [event],
         };
         const response = await transport.send({ url, writeKey: checked.writeKey, batch });
         // No retries yet: whatever went wrong, the event is dropped.
         if (response.status !== 200) {
-          if (!warnedStatuses.has(response.status)) {
-            warnedStatuses.add(response.status);
-            warn(`the collector answered ${String(response.status)}, so the event was dropped.`);
-          }
+          const status = String(response.status);
+          warnOnce(
+            `status:${status}`,
+            `the collector answered ${status}, so the event was dropped.`,
+          );
           return;
         }
         if (checked.debug) logRejections(batch, response.body);
       } catch (error) {
-        if (!warnedSendError) {
-          warnedSendError = true;
-          warn(`sending failed (${errorMessage(error)}), so the event was dropped.`);
-        }
+        warnOnce(
+          "send-error",
+          `sending failed (${errorMessage(error)}), so the event was dropped.`,
+        );
       }
     },
   };
@@ -166,31 +154,6 @@ function isRejection(value: unknown): value is Rejection {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * The target to send, or undefined when there's none. A target that would break the schema is
- * left out (the event is still sent) and reported to `onProblem`. A null target means none.
- */
-function checkedTarget(
-  target: Target | null | undefined,
-  onProblem: (problem: string) => void,
-): Target | undefined {
-  if (target === undefined || target === null) return undefined;
-  const { type, id } = target as { type?: unknown; id?: unknown };
-  if (typeof type !== "string" || type.length > 64 || !/^[a-z][a-z0-9_]*$/.test(type)) {
-    onProblem("target.type must be snake_case, up to 64 characters (e.g. delegate)");
-    return undefined;
-  }
-  if (!isStringOfLength(id, 1, 128)) {
-    onProblem("target.id must be a string of 1 to 128 characters");
-    return undefined;
-  }
-  if (containsEmail(id)) {
-    onProblem("target.id contains an email; pass the thing's ID, never a name or email");
-    return undefined;
-  }
-  return { type, id };
 }
 
 /** Only the allowed traits, and only valid values: role, 1 to 64 characters. */
