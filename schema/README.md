@@ -32,7 +32,7 @@ Resending is always safe: the collector drops any event whose `event_id` it has 
 
 | Reason | When |
 | --- | --- |
-| `bad_envelope` | A field is missing, has the wrong type or breaks its pattern, or the event is over 32 KB |
+| `bad_envelope` | A field is missing, has the wrong type or breaks its pattern, or the event is over 32 KB (32,768 bytes of compact JSON in UTF-8) |
 | `bad_timestamp` | `timestamp` isn't an ISO 8601 string with a time zone. Clock skew is never a rejection: the collector corrects it with `received_at - (sent_at - timestamp)`. |
 | `bad_property` | A property is nested, has the wrong type, or isn't in the tracking plan for that event |
 | `personal_data` | The collector's safety-net check found personal data, e.g. a string value containing an email address |
