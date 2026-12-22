@@ -36,9 +36,11 @@ def test_server_event_with_nulls_is_accepted(post_batch: Callable[..., Any]) -> 
         name="email_send_failed",
         user_id=None,
         session_id=None,
+        target_type=None,
+        target_id=None,
         page=None,
         context={"sdk_version": "0.0.0"},
-        properties={"error_type": "smtp_recipient_refused"},
+        properties={"error_type": "smtp_recipient_refused", "retry_after": None},
     )
     EVENT.validate(event)
     assert post_batch(make_batch([event])).json()["accepted"] == 1
@@ -107,6 +109,10 @@ REJECTIONS: list[tuple[str, dict[str, Any], str]] = [
     ("page with query string", {"page": "/delegates?q=smith"}, "bad_envelope"),
     ("future schema version", {"schema_version": 2}, "bad_envelope"),
     ("numeric user id", {"user_id": 123}, "bad_envelope"),
+    ("null app_version", {"context": {"sdk_version": "0.0.0", "app_version": None}}, "bad_envelope"),
+    ("null viewport", {"context": {"sdk_version": "0.0.0", "viewport": None}}, "bad_envelope"),
+    ("null traits", {"context": {"sdk_version": "0.0.0", "traits": None}}, "bad_envelope"),
+    ("null traits.role", {"context": {"sdk_version": "0.0.0", "traits": {"role": None}}}, "bad_envelope"),
     ("timestamp without zone", {"timestamp": "2026-12-22T14:02:11"}, "bad_timestamp"),
     ("unix-number timestamp", {"timestamp": 1797948131}, "bad_timestamp"),
     ("nested property", {"properties": {"filters": {"status": "paid"}}}, "bad_property"),
@@ -132,6 +138,16 @@ def test_bad_event_is_rejected_alone(
     assert [r["reason"] for r in body["rejected"]] == [reason], body["rejected"]
     assert body["rejected"][0]["event_id"] == bad.get("event_id")
     assert body["rejected"][0]["detail"]
+
+
+def test_optional_context_fields_can_be_left_out(post_batch: Callable[..., Any]) -> None:
+    """app_version, viewport, traits and traits.role may be missing, just not null."""
+    events = [
+        make_event(context={"sdk_version": "0.0.0"}),
+        make_event(context={"sdk_version": "0.0.0", "traits": {}}),
+    ]
+    body = post_batch(make_batch(events)).json()
+    assert body == {"accepted": 2, "duplicates": 0, "rejected": []}
 
 
 def test_non_object_event_is_a_bad_envelope(post_batch: Callable[..., Any]) -> None:

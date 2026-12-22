@@ -16,6 +16,15 @@ MAX_EVENT_BYTES = 32 * 1024
 _REASON_BY_FIELD = {"timestamp": "bad_timestamp", "properties": "bad_property"}
 _REASON_PRIORITY = ("bad_envelope", "bad_timestamp", "bad_property")
 
+# Optional fields the schema lets senders leave out but not send as null. The generated models
+# can't tell the two apart (an optional field becomes `X | None = None`), so judge checks them.
+_NOT_NULLABLE = (
+    ("context", "app_version"),
+    ("context", "viewport"),
+    ("context", "traits"),
+    ("context", "traits", "role"),
+)
+
 
 @dataclass(frozen=True)
 class Rejected:
@@ -54,7 +63,22 @@ def judge(
     except ValidationError as error:
         return _rejection_from(error, event_id)
 
+    null_field = _null_optional_field(raw)
+    if null_field:
+        return Rejected(event_id, "bad_envelope", f"{null_field}: must be omitted, not null")
+
     return Accepted(str(parsed.event_id), _known_fields_only(raw))
+
+
+def _null_optional_field(raw: dict[str, Any]) -> str | None:
+    """Return the first optional field sent as null, as a dotted path, or None."""
+    for path in _NOT_NULLABLE:
+        parent: Any = raw
+        for key in path[:-1]:
+            parent = parent.get(key) if isinstance(parent, dict) else None
+        if isinstance(parent, dict) and path[-1] in parent and parent[path[-1]] is None:
+            return ".".join(path)
+    return None
 
 
 def _known_fields_only(raw: dict[str, Any]) -> dict[str, Any]:
