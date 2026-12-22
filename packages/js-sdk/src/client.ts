@@ -1,5 +1,5 @@
 import { v4 as uuid } from "uuid";
-import type { Batch } from "./generated/collector.js";
+import type { Batch, Rejection } from "./generated/collector.js";
 import type { AnalyticsEvent, Context, Properties, Viewport } from "./generated/event.js";
 import { fetchTransport, type Transport } from "./transport.js";
 import { SCHEMA_VERSION, SDK_VERSION } from "./version.js";
@@ -12,6 +12,8 @@ export interface ClientConfig {
   writeKey: string;
   /** How batches are sent. Defaults to `fetch`; tests pass `memoryTransport()` instead. */
   transport?: Transport;
+  /** Log every event the collector rejects, with the reason. Off by default. */
+  debug?: boolean;
 }
 
 export interface Client {
@@ -32,6 +34,9 @@ export function createClient(config: ClientConfig): Client {
 
   const url = `${config.endpoint.replace(/\/+$/, "")}/v1/batch`;
   const transport = config.transport ?? fetchTransport();
+  // Failures warn once per kind, so a collector that's down doesn't flood the console.
+  const warnedStatuses = new Set<number>();
+  let warnedSendError = false;
 
   return {
     async track(name, properties = {}) {
@@ -41,12 +46,52 @@ export function createClient(config: ClientConfig): Client {
           events_dropped: 0,
           events: [buildEvent(name, properties)],
         };
-        await transport.send({ url, writeKey: config.writeKey, batch });
-      } catch {
-        // No retries yet: a send that fails is dropped.
+        const response = await transport.send({ url, writeKey: config.writeKey, batch });
+        // No retries yet: whatever went wrong, the event is dropped.
+        if (response.status !== 200) {
+          if (!warnedStatuses.has(response.status)) {
+            warnedStatuses.add(response.status);
+            warn(`the collector answered ${String(response.status)}, so the event was dropped.`);
+          }
+          return;
+        }
+        if (config.debug) logRejections(batch, response.body);
+      } catch (error) {
+        if (!warnedSendError) {
+          warnedSendError = true;
+          warn(`sending failed (${errorMessage(error)}), so the event was dropped.`);
+        }
       }
     },
   };
+}
+
+function logRejections(batch: Batch, body: unknown): void {
+  const names = new Map(batch.events.map((event) => [event.event_id, event.name]));
+  for (const { event_id, reason, detail } of rejectionsIn(body)) {
+    const name = (event_id !== null && names.get(event_id)) || "an event";
+    warn(`the collector rejected ${name}: ${reason} (${detail})`);
+  }
+}
+
+/** The rejections in a 200 response. The body comes off the network, so check its shape. */
+function rejectionsIn(body: unknown): Rejection[] {
+  if (typeof body !== "object" || body === null || !("rejected" in body)) return [];
+  return Array.isArray(body.rejected) ? body.rejected.filter(isRejection) : [];
+}
+
+function isRejection(value: unknown): value is Rejection {
+  if (typeof value !== "object" || value === null) return false;
+  const { event_id, reason, detail } = value as Partial<Record<keyof Rejection, unknown>>;
+  return (
+    (typeof event_id === "string" || event_id === null) &&
+    typeof reason === "string" &&
+    typeof detail === "string"
+  );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function configProblem(config: ClientConfig): string | undefined {
