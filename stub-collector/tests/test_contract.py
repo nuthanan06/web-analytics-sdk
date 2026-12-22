@@ -69,8 +69,12 @@ def test_bad_write_key_is_401(post_batch: Callable[..., Any], key: str | None) -
         json.dumps({"events": []}),
         json.dumps(make_batch([], sent_at="yesterday")),
         json.dumps(make_batch({"not": "a list"})),
+        # Python's json.dumps writes these by default, but they aren't JSON.
+        json.dumps(make_batch([make_event(properties={"n": float("nan")})])),
+        json.dumps(make_batch([make_event(properties={"n": float("inf")})])),
+        json.dumps(make_batch([make_event(properties={"n": float("-inf")})])),
     ],
-    ids=["not json", "no sent_at", "bad sent_at", "events not a list"],
+    ids=["not json", "no sent_at", "bad sent_at", "events not a list", "NaN", "Infinity", "-Infinity"],
 )
 def test_invalid_batch_is_400(post_batch: Callable[..., Any], body: bytes | str) -> None:
     response = post_batch(body)

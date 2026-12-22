@@ -6,6 +6,7 @@ or from create_app() in tests.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -77,6 +78,13 @@ def create_app(config: StubConfig | None = None) -> FastAPI:
                 413, "batch_too_large", f"body is {len(body)} bytes; the limit is {MAX_BATCH_BYTES}"
             )
         try:
+            # Pydantic's JSON parser accepts NaN and Infinity, which aren't JSON. A strict
+            # collector would fail the whole body on one, so reject them here too, or the
+            # SDKs' tests pass against the stub and lose whole batches in production.
+            json.loads(body, parse_constant=_reject_constant)
+        except ValueError as error:
+            return _error(400, "bad_batch", f"body: {error}")
+        try:
             batch = _IncomingBatch.model_validate_json(body)
         except ValidationError as error:
             first = error.errors(include_url=False)[0]
@@ -133,6 +141,10 @@ def create_app(config: StubConfig | None = None) -> FastAPI:
         return {"ok": True}
 
     return app
+
+
+def _reject_constant(name: str) -> None:
+    raise ValueError(f"{name} is not valid JSON")
 
 
 def _error(status: int, code: str, detail: str) -> JSONResponse:

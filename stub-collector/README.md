@@ -16,7 +16,7 @@ The checks run in this order:
 | --- | --- |
 | `X-Write-Key` missing or unknown | 401 |
 | Body over 500 KB | 413 |
-| Not valid JSON, not a valid `Batch` shell, or no events (unknown batch fields are ignored) | 400 |
+| Not valid JSON (including `NaN` or `Infinity`, which Python's `json.dumps` writes by default), not a valid `Batch` shell, or no events (unknown batch fields are ignored) | 400 |
 | More than 100 events | 413 |
 | Otherwise | 200, with `accepted`, `duplicates` and `rejected` |
 
