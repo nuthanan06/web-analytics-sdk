@@ -2,7 +2,7 @@
 
 Lightweight analytics SDKs for the browser and Python that batch, retry and deliver product events to your own collector.
 
-Nothing is usable yet. The repo is being built in small steps; step 0 is the repo and the contract the SDKs are built against.
+The repo is being built in small steps. Step 0 was the contract and a stub collector; step 1 is a browser SDK that sends one event at a time ([`packages/js-sdk`](packages/js-sdk/README.md)). Nothing is production-ready yet.
 
 ## Layout
 
