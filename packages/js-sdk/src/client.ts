@@ -1,8 +1,8 @@
-import { v4 as uuid } from "uuid";
+import { containsEmail, isStringOfLength } from "./checks.js";
+import { buildEvent, type EventState, type Target } from "./event.js";
 import type { Batch, Rejection } from "./generated/collector.js";
-import type { AnalyticsEvent, Context, Properties, Viewport } from "./generated/event.js";
+import type { Properties, Traits } from "./generated/event.js";
 import { fetchTransport, type Transport } from "./transport.js";
-import { SCHEMA_VERSION, SDK_VERSION } from "./version.js";
 import { warn } from "./warn.js";
 
 export interface ClientConfig {
@@ -14,14 +14,28 @@ export interface ClientConfig {
   transport?: Transport;
   /** Log every event the collector rejects, with the reason. Off by default. */
   debug?: boolean;
+  /** The app's version, sent as context.app_version. 1 to 64 characters. */
+  appVersion?: string;
+}
+
+export interface TrackOptions {
+  /** What the event acted on, e.g. `{ type: "delegate", id: delegate.id }`. */
+  target?: Target;
 }
 
 export interface Client {
   /**
+   * Say who's signed in. Pass the app's own user ID, never an email. Every later event carries
+   * it, with the traits in context, until `reset()`.
+   */
+  identify(userId: string, traits?: Traits): void;
+  /**
    * Record an event and send it. Resolves once the send has finished, whatever the outcome, and
    * never rejects: analytics must not break the app.
    */
-  track(name: string, properties?: Properties): Promise<void>;
+  track(name: string, properties?: Properties, options?: TrackOptions): Promise<void>;
+  /** On sign-out: forget the user and their traits. */
+  reset(): void;
 }
 
 /** Make a client. With a bad config it warns once and returns a client that sends nothing. */
@@ -29,7 +43,7 @@ export function createClient(config: ClientConfig): Client {
   const problem = configProblem(config);
   if (problem) {
     warn(`${problem}, so analytics is turned off.`);
-    return { track: () => Promise.resolve() };
+    return { identify: () => undefined, track: () => Promise.resolve(), reset: () => undefined };
   }
 
   const url = `${config.endpoint.replace(/\/+$/, "")}/v1/batch`;
@@ -37,14 +51,39 @@ export function createClient(config: ClientConfig): Client {
   // Failures warn once per kind, so a collector that's down doesn't flood the console.
   const warnedStatuses = new Set<number>();
   let warnedSendError = false;
+  const state: EventState = {
+    userId: null,
+    traits: undefined,
+    appVersion: checkedAppVersion(config),
+  };
 
   return {
-    async track(name, properties = {}) {
+    identify(userId, traits) {
+      if (!isStringOfLength(userId, 1, 128)) {
+        warn("identify() needs a user ID of 1 to 128 characters, so it was ignored.");
+        return;
+      }
+      if (containsEmail(userId)) {
+        warn("identify() was passed an email; pass the app's own user ID instead. It was ignored.");
+        return;
+      }
+      const sameUser = userId === state.userId;
+      state.userId = userId;
+      // Traits replace the old ones; identifying the same user again without traits keeps them.
+      state.traits = traits === undefined && sameUser ? state.traits : checkedTraits(traits);
+    },
+
+    reset() {
+      state.userId = null;
+      state.traits = undefined;
+    },
+
+    async track(name, properties = {}, options = {}) {
       try {
         const batch: Batch = {
           sent_at: new Date().toISOString(),
           events_dropped: 0,
-          events: [buildEvent(name, properties)],
+          events: [buildEvent(name, properties, options.target, state)],
         };
         const response = await transport.send({ url, writeKey: config.writeKey, batch });
         // No retries yet: whatever went wrong, the event is dropped.
@@ -104,35 +143,20 @@ function configProblem(config: ClientConfig): string | undefined {
   return undefined;
 }
 
-function buildEvent(name: string, properties: Properties): AnalyticsEvent {
-  const context: Context = { sdk_version: SDK_VERSION };
-  const viewport = currentViewport();
-  if (viewport) context.viewport = viewport;
-  return {
-    event_id: uuid(),
-    name,
-    source: "client",
-    // Identity and sessions come in a later step.
-    user_id: null,
-    session_id: null,
-    target_type: null,
-    target_id: null,
-    page: currentPage(),
-    timestamp: new Date().toISOString(),
-    schema_version: SCHEMA_VERSION,
-    context,
-    // A copy, so changing the object after track() can't change what was recorded.
-    properties: { ...properties },
-  };
+function checkedAppVersion(config: ClientConfig): string | undefined {
+  const { appVersion } = config as { appVersion?: unknown };
+  if (appVersion === undefined) return undefined;
+  if (isStringOfLength(appVersion, 1, 64)) return appVersion;
+  warn("appVersion must be 1 to 64 characters, so events are sent without it.");
+  return undefined;
 }
 
-/** The path only: the contract keeps query strings and fragments out of `page`. */
-function currentPage(): string | null {
-  if (typeof location === "undefined") return null;
-  return location.pathname.startsWith("/") ? location.pathname : null;
-}
-
-function currentViewport(): Viewport | undefined {
-  if (typeof window === "undefined") return undefined;
-  return { width: Math.round(window.innerWidth), height: Math.round(window.innerHeight) };
+/** Only the allowed traits, and only valid values: role, 1 to 64 characters. */
+function checkedTraits(traits: Traits | undefined): Traits | undefined {
+  if (traits === undefined) return undefined;
+  const { role } = traits as { role?: unknown };
+  if (role === undefined) return undefined;
+  if (isStringOfLength(role, 1, 64)) return { role };
+  warn("identify() traits.role must be 1 to 64 characters, so it was left out.");
+  return undefined;
 }

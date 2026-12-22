@@ -1,24 +1,40 @@
-import { createClient, type Client, type ClientConfig } from "./client.js";
-import type { Properties } from "./generated/event.js";
+import { createClient, type Client, type ClientConfig, type TrackOptions } from "./client.js";
+import type { Properties, Traits } from "./generated/event.js";
 import { warn } from "./warn.js";
 
 let defaultClient: Client | undefined;
 let warnedBeforeInit = false;
 
-/** Set up the default client that `track()` uses. Calling it again replaces that client. */
+/** Set up the default client the other functions use. Calling it again replaces that client. */
 export function init(config: ClientConfig): Client {
   defaultClient = createClient(config);
   return defaultClient;
 }
 
-/** Record an event with the default client. Before `init()`, the event is dropped with a warning. */
-export function track(name: string, properties?: Properties): Promise<void> {
-  if (!defaultClient) {
-    if (!warnedBeforeInit) {
-      warnedBeforeInit = true;
-      warn("track() was called before init(), so the event was dropped.");
-    }
-    return Promise.resolve();
+/** Say who's signed in, on the default client. See `Client.identify`. */
+export function identify(userId: string, traits?: Traits): void {
+  clientOrWarn("identify")?.identify(userId, traits);
+}
+
+/** Record an event with the default client. See `Client.track`. */
+export function track(
+  name: string,
+  properties?: Properties,
+  options?: TrackOptions,
+): Promise<void> {
+  return clientOrWarn("track")?.track(name, properties, options) ?? Promise.resolve();
+}
+
+/** On sign-out: forget the user, on the default client. See `Client.reset`. */
+export function reset(): void {
+  clientOrWarn("reset")?.reset();
+}
+
+/** Before init(), calls are ignored, with one warning for the first of them. */
+function clientOrWarn(fn: string): Client | undefined {
+  if (!defaultClient && !warnedBeforeInit) {
+    warnedBeforeInit = true;
+    warn(`${fn}() was called before init(), so it was ignored.`);
   }
-  return defaultClient.track(name, properties);
+  return defaultClient;
 }

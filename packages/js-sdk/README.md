@@ -1,14 +1,29 @@
 # web-analytics-sdk (browser)
 
-Sends product events from the browser to your own collector. So far it sends each event as soon as you track it; batching, retries, identity and automatic events come in later versions.
+Sends product events from the browser to your own collector. So far it sends each event as soon as you track it; batching, retries and automatic events come in later versions.
 
 ```ts
-import { init, track } from "web-analytics-sdk";
+import { identify, init, reset, track } from "web-analytics-sdk";
 
-init({ endpoint: "https://collector.example.com", writeKey: "wk_..." });
+init({
+  endpoint: "https://collector.example.com",
+  writeKey: "wk_...",
+  appVersion: "1.4.2", // optional, sent as context.app_version
+});
+
+// Once you know who's signed in. Pass your app's own user ID, never an email.
+identify(user.id, { role: "admin" });
 
 track("csv_exported", { row_count: 42, format: "csv" });
+track("delegate_assigned", { committee: "unsc" }, { target: { type: "delegate", id: delegate.id } });
+
+// On sign-out.
+reset();
 ```
+
+- **`identify(userId, traits)`** puts the user ID on every later event, and the traits in `context.traits`. The only allowed trait is `role`; others are dropped. An email, an empty ID or one over 128 characters is ignored with a warning. Identifying the same user again without traits keeps their traits.
+- **`target`** says what the event acted on: a type like `delegate` and that thing's ID, never its name or email.
+- **`reset()`** forgets the user and their traits.
 
 - **Event names** are `object_action` in the past tense, in snake_case, with at least one underscore: `csv_exported`, not `export` or `CsvExported`. The collector rejects other names.
 - **Properties** are flat: strings, numbers, booleans or `null`, at most 64 per event.
