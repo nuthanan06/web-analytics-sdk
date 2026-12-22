@@ -57,4 +57,4 @@ Run the stub collector on http://127.0.0.1:8787:
 cd stub-collector && uv run python -m stub_collector
 ```
 
-See [`stub-collector/README.md`](stub-collector/README.md) for its configuration and debug endpoints.
+See [`stub-collector/README.md`](stub-collector/README.md) for its configuration, debug endpoints and fault injection.
