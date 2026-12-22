@@ -3,6 +3,8 @@
 
 export type * from "./generated/event.js";
 export type * from "./generated/collector.js";
+export { fetchTransport } from "./transport.js";
+export type { Transport, TransportRequest, TransportResponse } from "./transport.js";
 
 /** The envelope version this SDK sends. */
 export const SCHEMA_VERSION = 1 as const;
