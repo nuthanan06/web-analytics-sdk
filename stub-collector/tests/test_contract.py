@@ -122,6 +122,9 @@ REJECTIONS: list[tuple[str, dict[str, Any], str]] = [
     ("email value", {"properties": {"recipient": "ada@example.com"}}, "personal_data"),
     ("email inside a value", {"properties": {"search_query": "invite jane.doe@uw.ca"}}, "personal_data"),
     ("email as target id", {"target_id": "ada@example.com"}, "personal_data"),
+    ("email as user id", {"user_id": "ada@example.com"}, "personal_data"),
+    ("email in page", {"page": "/users/ada@example.com"}, "personal_data"),
+    ("percent-encoded email in page", {"page": "/users/ada%40example.com"}, "personal_data"),
 ]
 
 
