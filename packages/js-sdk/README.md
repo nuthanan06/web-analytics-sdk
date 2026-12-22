@@ -26,21 +26,22 @@ reset();
 - **`reset()`** forgets the user and their traits, and starts a new session.
 - **Sessions** are automatic. Every event carries a `session_id` for the current visit, kept in `sessionStorage`, so a refresh keeps it and each tab has its own. After 30 minutes without an event, the next one starts a new session.
 
-- **Event names** are `object_action` in the past tense, in snake_case, with at least one underscore: `csv_exported`, not `export` or `CsvExported`. The collector rejects other names.
-- **Properties** are flat: strings, numbers, booleans or `null`, at most 64 per event.
+- **Event names** are `object_action` in the past tense, in snake_case, with at least one underscore, up to 64 characters: `csv_exported`, not `export` or `CsvExported`.
+- **Properties** are flat: snake_case keys, and values that are strings (up to 1024 characters), finite numbers, booleans or `null`, at most 64 per event. Keys set to `undefined` are left out.
+- **An event the collector would reject isn't sent.** A bad name or property drops the event with a warning naming the problem, e.g. `track() was dropped: properties.tags must be a string, number, boolean or null; nested objects and arrays aren't allowed.` Each problem warns once per client.
 - **`track()` never throws or rejects.** Analytics must not break the app. It returns a promise that resolves once the event has been sent, or has failed to send.
 - **A bad config doesn't throw either.** A missing write key or an endpoint that isn't an http(s) URL logs one warning and turns tracking off.
 - **Failed sends warn in the console.** If the collector answers anything but 200, or can't be reached, the event is dropped (retries come later) and the SDK logs a warning. Each status, and network errors, warn once per client, so a collector that's down doesn't flood the console.
 
 ## Debugging
 
-The collector can accept a batch but reject single events in it, for example an event name without an underscore. Those are silent by default. Pass `debug: true` to log each one with its reason:
+The collector can accept a batch but reject single events in it, for example one with an email in a property. Those are silent by default. Pass `debug: true` to log each one with its reason:
 
 ```ts
 init({ endpoint, writeKey, debug: true });
 
-track("hello");
-// [web-analytics-sdk] the collector rejected hello: bad_envelope (name: String should match pattern '^[a-z][a-z0-9]*(_[a-z0-9]+)+$')
+track("search_submitted", { query: "invite ada@example.com" });
+// [web-analytics-sdk] the collector rejected search_submitted: personal_data (properties.query: contains an email address)
 ```
 
 ## More than one client

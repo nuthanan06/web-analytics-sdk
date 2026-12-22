@@ -40,9 +40,20 @@ export function buildEvent(
     timestamp: new Date().toISOString(),
     schema_version: SCHEMA_VERSION,
     context,
-    // A copy, so changing the object after track() can't change what was recorded.
-    properties: { ...properties },
+    properties: definedProperties(properties),
   };
+}
+
+/**
+ * A copy, so changing the object after track() can't change what was recorded, without keys set
+ * to undefined: apps calling from JavaScript pass them, and JSON would drop them anyway.
+ */
+function definedProperties(properties: Properties): Properties {
+  return Object.fromEntries(
+    Object.entries(properties as Record<string, unknown>).filter(
+      ([, value]) => value !== undefined,
+    ),
+  ) as Properties;
 }
 
 /** The path only: the contract keeps query strings and fragments out of `page`. */
