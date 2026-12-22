@@ -46,13 +46,18 @@ export function buildEvent(
 
 /**
  * A copy, so changing the object after track() can't change what was recorded, without keys set
- * to undefined: apps calling from JavaScript pass them, and JSON would drop them anyway.
+ * to undefined (apps calling from JavaScript pass them, and JSON would drop them anyway) and with
+ * half emoji in strings replaced by U+FFFD.
  */
 function definedProperties(properties: Properties): Properties {
   return Object.fromEntries(
-    Object.entries(properties as Record<string, unknown>).filter(
-      ([, value]) => value !== undefined,
-    ),
+    Object.entries(properties as Record<string, unknown>)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => [
+        key,
+        // Half an emoji (from cutting text short) would make the collector reject the whole batch.
+        typeof value === "string" ? value.replace(/\p{Surrogate}/gu, "\uFFFD") : value,
+      ]),
   ) as Properties;
 }
 
