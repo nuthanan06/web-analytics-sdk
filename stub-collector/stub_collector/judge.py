@@ -54,7 +54,9 @@ def judge(
     if not isinstance(raw, dict):
         return Rejected(None, "bad_envelope", "event is not a JSON object")
 
-    encoded = json.dumps(raw, separators=(",", ":")).encode()
+    # UTF-8 bytes of compact JSON, as the SDKs measure. json.dumps escapes non-ASCII by default,
+    # which would count "é" as 6 bytes instead of 2.
+    encoded = json.dumps(raw, separators=(",", ":"), ensure_ascii=False).encode()
     if len(encoded) > MAX_EVENT_BYTES:
         return Rejected(
             event_id, "bad_envelope", f"event is {len(encoded)} bytes; the limit is {MAX_EVENT_BYTES}"

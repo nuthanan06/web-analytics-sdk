@@ -186,6 +186,19 @@ def test_oversized_event_is_a_bad_envelope(post_batch: Callable[..., Any]) -> No
     assert "limit is 32768" in body["rejected"][0]["detail"]
 
 
+def test_event_size_counts_utf8_bytes(post_batch: Callable[..., Any]) -> None:
+    # 12 * 1000 "é" is 24,000 bytes of UTF-8 but 72,000 once JSON-escaped as \u00e9, so this
+    # passes only if the limit counts UTF-8 bytes, as the SDKs do.
+    under = make_event(properties={f"p{i}": "é" * 1000 for i in range(12)})
+    over = make_event(properties={f"p{i}": "é" * 1000 for i in range(17)})
+    body = post_batch(make_batch([under, over])).json()
+
+    assert body["accepted"] == 1
+    assert body["rejected"][0]["event_id"] == over["event_id"]
+    assert body["rejected"][0]["reason"] == "bad_envelope"
+    assert "limit is 32768" in body["rejected"][0]["detail"]
+
+
 def test_unknown_event_when_a_tracking_plan_is_set(make_client: Callable[..., TestClient]) -> None:
     client = make_client(StubConfig(known_events=frozenset({"csv_exported"})))
     body = make_batch([make_event(), make_event(name="csv_exportd")])
