@@ -155,6 +155,15 @@ describe("track() with an event the collector would reject", () => {
     expect(warning).toHaveBeenCalledTimes(2);
   });
 
+  it("replaces half an emoji and leaves whole ones alone", async () => {
+    const transport = memoryTransport();
+    const client = createClient({ ...config, transport });
+
+    await client.track("note_saved", { cut: "hi 😀".slice(0, 4), whole: "hi 😀" });
+
+    expect(transport.events[0]?.properties).toEqual({ cut: "hi \uFFFD", whole: "hi 😀" });
+  });
+
   it("still sends the valid events around it", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const transport = memoryTransport();
