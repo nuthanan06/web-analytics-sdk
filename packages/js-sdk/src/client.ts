@@ -1,3 +1,4 @@
+import { v4 as uuid } from "uuid";
 import type { Batch } from "./generated/collector.js";
 import type { AnalyticsEvent, Context, Properties, Viewport } from "./generated/event.js";
 import { fetchTransport, type Transport } from "./transport.js";
@@ -89,16 +90,4 @@ function currentPage(): string | null {
 function currentViewport(): Viewport | undefined {
   if (typeof window === "undefined") return undefined;
   return { width: Math.round(window.innerWidth), height: Math.round(window.innerHeight) };
-}
-
-function uuid(): string {
-  // randomUUID only exists on secure origins (https and localhost), so build a v4 UUID elsewhere.
-  // The DOM types say randomUUID always exists, so describe it as optional to check for it.
-  const webCrypto: Pick<Crypto, "getRandomValues"> & { randomUUID?: () => string } = crypto;
-  if (webCrypto.randomUUID) return webCrypto.randomUUID();
-  const bytes = webCrypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
