@@ -61,6 +61,7 @@ A `debug` that isn't `true` or `false`, or an `appVersion` outside 1 to 64 chara
 - **Event names** are `object_action` in the past tense, in snake_case, with at least one underscore, up to 64 characters: `csv_exported`, not `export` or `CsvExported`.
 - **Properties** are flat: snake_case keys, and values that are strings (up to 1024 characters), finite numbers, booleans or `null`, at most 64 per event. Keys set to `undefined` are left out.
 - **An event the collector would reject isn't sent.** A bad name or property drops the event with a warning naming the problem, e.g. `track() was dropped: properties.tags must be a string, number, boolean or null; nested objects and arrays aren't allowed.` Each problem warns once per client.
+- **Emails are removed before sending.** No event should carry one. If a property's value contains an email, that property is left out; if the page path does (including `%40` for `@`), `page` is sent as `null`; if `traits.role` does, the role is left out. The rest of the event is still sent, and the first time each field has an email, the SDK warns, naming the field but never the email. Key names and phone numbers aren't checked, matching the collector.
 - **Half an emoji becomes `�`.** Cutting a string to a length (`note.slice(0, 1024)`) can split an emoji, and the collector would reject the whole batch over it. In any string you pass (a property, the user ID, the role, a target, `appVersion`), half an emoji is replaced with `�`; whole emoji are left alone.
 - **`track()` never throws or rejects.** Analytics must not break the app. It returns a promise that resolves once the event has been sent, or has failed to send.
 - **A config that can't work doesn't throw either.** See [Configuration](#configuration).
@@ -68,13 +69,13 @@ A `debug` that isn't `true` or `false`, or an `appVersion` outside 1 to 64 chara
 
 ## Debugging
 
-The collector can accept a batch but reject single events in it, for example one with an email in a property. Those are silent by default. Pass `debug: true` to log each one with its reason:
+The collector can accept a batch but reject single events in it, for example one that isn't in its tracking plan. Those are silent by default. Pass `debug: true` to log each one with its reason:
 
 ```ts
 init({ endpoint, writeKey, debug: true });
 
-track("search_submitted", { query: "invite ada@example.com" });
-// [web-analytics-sdk] the collector rejected search_submitted: personal_data (properties.query: contains an email address)
+track("csv_exportd"); // a typo: the tracking plan has csv_exported
+// [web-analytics-sdk] the collector rejected csv_exportd: unknown_event (csv_exportd is not in the tracking plan)
 ```
 
 ## More than one client

@@ -4,6 +4,7 @@
 import { containsEmail, isStringOfLength } from "./checks.js";
 import { buildEvent, type EventState, type Target } from "./event.js";
 import type { AnalyticsEvent, Properties } from "./generated/event.js";
+import { removePersonalData } from "./personal-data.js";
 import { trackProblem } from "./shape.js";
 import type { WarnOncePerKey } from "./warn.js";
 
@@ -23,12 +24,10 @@ export interface PrepareContext {
 
 export function prepareEvent(call: TrackCall, client: PrepareContext): AnalyticsEvent | undefined {
   if (!checkShape(call, client)) return undefined;
-  return buildEvent(
-    call.name,
-    call.properties,
-    checkedTarget(call.target, client),
-    client.eventState(),
-  );
+  const target = checkedTarget(call.target, client);
+  const event = buildEvent(call.name, call.properties, target, client.eventState());
+  removePersonalData(event, client.warnOnce);
+  return event;
 }
 
 /** Drop an event the collector would reject for its name or properties. */
