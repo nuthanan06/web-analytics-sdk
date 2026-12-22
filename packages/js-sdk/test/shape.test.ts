@@ -6,7 +6,7 @@ import { memoryTransport } from "../src/testing.js";
 import { expectMatchesSchema, matchesSchema } from "./schema.js";
 
 const config = { endpoint: "https://collector.test", writeKey: "wk_test" };
-const state = {
+const eventState = {
   userId: null,
   traits: undefined,
   appVersion: undefined,
@@ -94,7 +94,12 @@ describe("what the SDK sends always matches the schema", () => {
   it.each(cases)("%s: %s", (_case, name, properties, target, outcome) => {
     const problem = trackProblem(name, properties);
     // Built as track() would build it, then through JSON as fetch would send it.
-    const event = buildEvent(name as string, properties as Properties, target as Target, state);
+    const event = buildEvent(
+      name as string,
+      properties as Properties,
+      target as Target,
+      eventState,
+    );
     const sent: unknown = JSON.parse(JSON.stringify(event));
 
     if (outcome === "sent") {
