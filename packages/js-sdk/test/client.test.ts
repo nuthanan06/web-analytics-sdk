@@ -1,18 +1,7 @@
-/// <reference types="node" />
-import { readFileSync } from "node:fs";
-import Ajv2020 from "ajv/dist/2020.js";
-import addFormats from "ajv-formats";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClient, SDK_VERSION, type AnalyticsEvent } from "../src/index.js";
+import { createClient, SDK_VERSION } from "../src/index.js";
 import { memoryTransport } from "../src/testing.js";
-
-// The events the SDK builds must pass the contract itself, not just its TypeScript types.
-const schema: unknown = JSON.parse(
-  readFileSync(new URL("../../../schema/event.schema.json", import.meta.url), "utf8"),
-);
-const ajv = new Ajv2020({ strict: true, allowUnionTypes: true, allErrors: true });
-addFormats(ajv);
-const validateEvent = ajv.compile<AnalyticsEvent>(schema as object);
+import { expectMatchesSchema } from "./schema.js";
 
 const config = { endpoint: "https://collector.test", writeKey: "wk_test" };
 
@@ -45,7 +34,7 @@ describe("createClient().track", () => {
     });
 
     const [event] = transport.events;
-    expect(validateEvent(event), ajv.errorsText(validateEvent.errors)).toBe(true);
+    expectMatchesSchema(event);
     expect(event).toMatchObject({
       name: "csv_exported",
       source: "client",
@@ -69,7 +58,7 @@ describe("createClient().track", () => {
     const [event] = transport.events;
     expect(event?.page).toBe("/delegates");
     expect(event?.context.viewport).toEqual({ width: 1440, height: 900 });
-    expect(validateEvent(event), ajv.errorsText(validateEvent.errors)).toBe(true);
+    expectMatchesSchema(event);
   });
 
   it("leaves page null and viewport out outside a browser", async () => {
