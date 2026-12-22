@@ -23,7 +23,8 @@ reset();
 
 - **`identify(userId, traits)`** puts the user ID on every later event, and the traits in `context.traits`. The only allowed trait is `role`; others are dropped. An email, an empty ID or one over 128 characters is ignored with a warning. Identifying the same user again without traits keeps their traits.
 - **`target`** says what the event acted on: a type like `delegate` (snake_case, up to 64 characters) and that thing's ID (1 to 128 characters), never its name or email. A target that breaks those rules is left out and the event is still sent, with one warning per client.
-- **`reset()`** forgets the user and their traits.
+- **`reset()`** forgets the user and their traits, and starts a new session.
+- **Sessions** are automatic. Every event carries a `session_id` for the current visit, kept in `sessionStorage`, so a refresh keeps it and each tab has its own. After 30 minutes without an event, the next one starts a new session.
 
 - **Event names** are `object_action` in the past tense, in snake_case, with at least one underscore: `csv_exported`, not `export` or `CsvExported`. The collector rejects other names.
 - **Properties** are flat: strings, numbers, booleans or `null`, at most 64 per event.

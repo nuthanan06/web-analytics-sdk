@@ -39,13 +39,13 @@ describe("createClient().track", () => {
       name: "csv_exported",
       source: "client",
       user_id: null,
-      session_id: null,
       target_type: null,
       target_id: null,
       schema_version: 1,
       context: { sdk_version: SDK_VERSION },
       properties: { row_count: 42, note: null },
     });
+    expect(event?.session_id).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("fills page and viewport in a browser", async () => {

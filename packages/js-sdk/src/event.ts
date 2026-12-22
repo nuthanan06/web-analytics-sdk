@@ -11,6 +11,7 @@ export interface Target {
 /** What the client knows when an event is tracked. */
 export interface EventState {
   userId: string | null;
+  sessionId: string;
   traits: Traits | undefined;
   appVersion: string | undefined;
 }
@@ -32,8 +33,7 @@ export function buildEvent(
     name,
     source: "client",
     user_id: eventState.userId,
-    // Sessions come in the next PR.
-    session_id: null,
+    session_id: eventState.sessionId,
     target_type: target?.type ?? null,
     target_id: target?.id ?? null,
     page: currentPage(),

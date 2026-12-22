@@ -2,6 +2,7 @@ import { containsEmail, isStringOfLength } from "./checks.js";
 import { buildEvent, type EventState, type Target } from "./event.js";
 import type { Batch, Rejection } from "./generated/collector.js";
 import type { Properties, Traits } from "./generated/event.js";
+import { createSessions } from "./session.js";
 import { fetchTransport, type Transport } from "./transport.js";
 import { warn } from "./warn.js";
 
@@ -34,7 +35,7 @@ export interface Client {
    * never rejects: analytics must not break the app.
    */
   track(name: string, properties?: Properties, options?: TrackOptions): Promise<void>;
-  /** On sign-out: forget the user and their traits. */
+  /** On sign-out: forget the user and their traits, and start a new session. */
   reset(): void;
 }
 
@@ -52,11 +53,12 @@ export function createClient(config: ClientConfig): Client {
   const warnedStatuses = new Set<number>();
   let warnedSendError = false;
   let warnedBadTarget = false;
-  const eventState: EventState = {
+  const identity: Omit<EventState, "sessionId"> = {
     userId: null,
     traits: undefined,
     appVersion: checkedAppVersion(config),
   };
+  const sessions = createSessions();
 
   return {
     identify(userId, traits) {
@@ -68,18 +70,18 @@ export function createClient(config: ClientConfig): Client {
         warn("identify() was passed an email; pass the app's own user ID instead. It was ignored.");
         return;
       }
-      const sameUser = userId === eventState.userId;
-      eventState.userId = userId;
+      const sameUser = userId === identity.userId;
+      identity.userId = userId;
       // Apps calling from JavaScript may pass null; it means no traits, like undefined.
       const given = (traits as Traits | null | undefined) ?? undefined;
       // Traits replace the old ones; identifying the same user again without traits keeps them.
-      eventState.traits =
-        given === undefined && sameUser ? eventState.traits : checkedTraits(given);
+      identity.traits = given === undefined && sameUser ? identity.traits : checkedTraits(given);
     },
 
     reset() {
-      eventState.userId = null;
-      eventState.traits = undefined;
+      identity.userId = null;
+      identity.traits = undefined;
+      sessions.reset();
     },
 
     async track(name, properties = {}, options = {}) {
@@ -92,7 +94,9 @@ export function createClient(config: ClientConfig): Client {
         const batch: Batch = {
           sent_at: new Date().toISOString(),
           events_dropped: 0,
-          events: [buildEvent(name, properties, target, eventState)],
+          events: [
+            buildEvent(name, properties, target, { ...identity, sessionId: sessions.current() }),
+          ],
         };
         const response = await transport.send({ url, writeKey: config.writeKey, batch });
         // No retries yet: whatever went wrong, the event is dropped.
