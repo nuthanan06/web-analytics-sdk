@@ -5,7 +5,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { buildEvent } from "../src/event.js";
 import {
   createClient,
   fetchTransport,
@@ -55,7 +56,34 @@ afterAll(async () => {
 });
 
 describe("against the stub collector", () => {
-  it("an event the SDK sends but the stub rejects comes back as a rejection", async () => {
+  it("the stub rejects an event with an email, sent straight through fetchTransport", async () => {
+    // The SDK removes emails before sending, so this goes around it to check the stub's own rule.
+    const event = buildEvent("search_submitted", { query: "invite ada@example.com" }, undefined, {
+      userId: null,
+      sessionId: "8f14e45f-ceea-4e7a-8b7c-1d2b3c4d5e6f",
+      traits: undefined,
+      appVersion: undefined,
+    });
+    const response = await fetchTransport().send({
+      url: `${endpoint}/v1/batch`,
+      writeKey: "wk_test",
+      batch: { sent_at: new Date().toISOString(), events_dropped: 0, events: [event] },
+    });
+
+    expect(response.status).toBe(200);
+    const body = response.body as BatchResponse;
+    expect(body.accepted).toBe(0);
+    expect(body.rejected).toEqual([
+      {
+        event_id: event.event_id,
+        reason: "personal_data",
+        detail: "properties.query: contains an email address",
+      },
+    ]);
+  });
+
+  it("an event tracked with an email in a property is stored without it", async () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const responses: unknown[] = [];
     const fetching = fetchTransport();
     const recording: Transport = {
@@ -66,19 +94,16 @@ describe("against the stub collector", () => {
       },
     };
 
-    // The SDK doesn't strip personal data yet, so this reaches the stub, which rejects it.
     await createClient({ endpoint, writeKey: "wk_test", transport: recording }).track(
-      "search_submitted",
-      { query: "invite ada@example.com" },
+      "invite_sent",
+      { note: "invite ada@example.com", count: 2 },
     );
 
-    expect(responses).toHaveLength(1);
-    expect(responses[0]).toMatchObject({ status: 200 });
-    const body = (responses[0] as { body: BatchResponse }).body;
-    expect(body.accepted).toBe(0);
-    expect(body.rejected).toHaveLength(1);
-    expect(body.rejected[0]?.reason).toBe("personal_data");
-    expect(body.rejected[0]?.detail).toBe("properties.query: contains an email address");
+    expect(responses[0]).toMatchObject({ status: 200, body: { accepted: 1, rejected: [] } });
+    const stored = (await storedEvents()).find((e) => e.name === "invite_sent");
+    expect(stored?.properties).toEqual({ count: 2 });
+    expect(warning).toHaveBeenCalledOnce();
+    warning.mockRestore();
   });
 
   it("init(), identify() and track() store a full envelope at the stub", async () => {
