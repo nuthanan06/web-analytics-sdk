@@ -26,7 +26,8 @@ describe("an email in a property", () => {
   it("leaves out that property and still sends the event", async () => {
     const { transport, client, warnings } = setup();
 
-    await client.track("invite_sent", { note: "invite ada@example.com today", count: 2 });
+    client.track("invite_sent", { note: "invite ada@example.com today", count: 2 });
+    await client.flush();
 
     expect(transport.events[0]?.properties).toEqual({ count: 2 });
     expectMatchesSchema(transport.events[0]);
@@ -38,9 +39,10 @@ describe("an email in a property", () => {
   it("warns once per field per client", async () => {
     const { client, warnings } = setup();
 
-    await client.track("invite_sent", { note: "ada@example.com" });
-    await client.track("invite_sent", { note: "bob@example.org" });
-    await client.track("search_submitted", { query: "ada@example.com" });
+    client.track("invite_sent", { note: "ada@example.com" });
+    client.track("invite_sent", { note: "bob@example.org" });
+    client.track("search_submitted", { query: "ada@example.com" });
+    await client.flush();
 
     expect(warnings()).toHaveLength(2);
     expect(warnings()[1]).toContain("properties.query");
@@ -54,7 +56,8 @@ describe("an email in a property", () => {
   ])("keeps %s", async (_case, properties) => {
     const { transport, client, warnings } = setup();
 
-    await client.track("note_saved", properties);
+    client.track("note_saved", properties);
+    await client.flush();
 
     expect(transport.events[0]?.properties).toEqual(properties);
     expect(warnings()).toEqual([]);
@@ -72,7 +75,8 @@ describe("an email in the page", () => {
     onPage(pathname);
     const { transport, client, warnings } = setup();
 
-    await client.track("page_viewed");
+    client.track("page_viewed");
+    await client.flush();
 
     expect(transport.events[0]?.page).toBeNull();
     expectMatchesSchema(transport.events[0]);
@@ -89,7 +93,8 @@ describe("an email in the page", () => {
     onPage(pathname);
     const { transport, client, warnings } = setup();
 
-    await client.track("page_viewed");
+    client.track("page_viewed");
+    await client.flush();
 
     expect(transport.events[0]?.page).toBe(pathname);
     expect(warnings()).toEqual([]);
@@ -113,8 +118,9 @@ describe("an email in traits.role", () => {
     const { transport, client, warnings } = setup();
 
     client.identify("u_123", { role: "ada@example.com" });
-    await client.track("csv_exported");
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.user_id).toBe("u_123");
     expect(transport.events[0]?.context).not.toHaveProperty("traits");
@@ -131,7 +137,8 @@ describe("warnings", () => {
     const { client, warnings } = setup();
 
     client.identify("u_123", { role: "ada@example.com" });
-    await client.track("invite_sent", { note: "invite ada@example.com" });
+    client.track("invite_sent", { note: "invite ada@example.com" });
+    await client.flush();
 
     expect(warnings()).toHaveLength(3);
     for (const message of warnings()) expect(message).not.toMatch(/ada|@|%40/);

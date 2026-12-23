@@ -76,7 +76,8 @@ describe("half an emoji in what the app passes in", () => {
     const transport = memoryTransport();
     const client = createClient({ ...config, appVersion: `1.0 ${text}`, transport });
     client.identify(`u_${text}`, { role: `admin ${text}` });
-    await client.track("note_saved", { note: text }, { target: { type: "note", id: `n_${text}` } });
+    client.track("note_saved", { note: text }, { target: { type: "note", id: `n_${text}` } });
+    await client.flush();
     return transport.events[0];
   };
 
@@ -107,10 +108,12 @@ describe("half an emoji in what the app passes in", () => {
 
   it("is fixed at either end of a string", async () => {
     const transport = memoryTransport();
-    await createClient({ ...config, transport }).track("note_saved", {
+    const client = createClient({ ...config, transport });
+    client.track("note_saved", {
       low_first: "😀".slice(1) + "ok",
       high_last: "ok" + "😀".slice(0, 1),
     });
+    await client.flush();
 
     expect(transport.events[0]?.properties).toEqual({
       low_first: "\uFFFDok",

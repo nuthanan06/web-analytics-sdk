@@ -6,17 +6,21 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { jsonBytes } from "../src/bytes.js";
 import { buildEvent } from "../src/event.js";
 import { MAX_EVENT_BYTES } from "../src/prepare.js";
+import { MAX_BATCH_BYTES, takeBatch } from "../src/queue.js";
 import { freshState, propertiesOfSize } from "./sizes.js";
 import {
   createClient,
   fetchTransport,
+  flush,
   identify,
   init,
   SDK_VERSION,
   track,
   type AnalyticsEvent,
+  type Batch,
   type BatchResponse,
   type Transport,
 } from "../src/index.js";
@@ -116,6 +120,38 @@ describe("against the stub collector", () => {
     ]);
   });
 
+  it("the stub counts a batch's size as the SDK does", async () => {
+    // 15 events of 32 KB, then one that brings the body to exactly 512,000 bytes, or one over.
+    const sentAt = new Date().toISOString();
+    const noteOf = (bytes: number) =>
+      buildEvent("note_saved", propertiesOfSize(bytes, "é"), undefined, freshState);
+    const full: Batch["events"] = [
+      noteOf(MAX_EVENT_BYTES),
+      ...Array.from({ length: 14 }, () => noteOf(MAX_EVENT_BYTES)),
+    ];
+    const room =
+      MAX_BATCH_BYTES - jsonBytes({ sent_at: sentAt, events_dropped: 0, events: full }) - 1;
+    const batchEndingWith = (bytes: number): Batch => ({
+      sent_at: sentAt,
+      events_dropped: 0,
+      events: [...full, noteOf(bytes)],
+    });
+    const atLimit = batchEndingWith(room);
+    const over = batchEndingWith(room + 1);
+    expect(jsonBytes(atLimit)).toBe(MAX_BATCH_BYTES);
+
+    // The queue would send the first as it is and split the second.
+    expect(takeBatch(atLimit.events, sentAt).events).toHaveLength(16);
+    expect(takeBatch(over.events, sentAt).events).toHaveLength(15);
+    const send = (batch: Batch) =>
+      fetchTransport().send({ url: `${endpoint}/v1/batch`, writeKey: "wk_test", batch });
+    expect((await send(atLimit)).status).toBe(200);
+    expect(await send(over)).toMatchObject({
+      status: 413,
+      body: { detail: "body is 512001 bytes; the limit is 512000" },
+    });
+  });
+
   it("an event tracked with an email in a property is stored without it", async () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const responses: unknown[] = [];
@@ -128,10 +164,9 @@ describe("against the stub collector", () => {
       },
     };
 
-    await createClient({ endpoint, writeKey: "wk_test", transport: recording }).track(
-      "invite_sent",
-      { note: "invite ada@example.com", count: 2 },
-    );
+    const client = createClient({ endpoint, writeKey: "wk_test", transport: recording });
+    client.track("invite_sent", { note: "invite ada@example.com", count: 2 });
+    await client.flush();
 
     expect(responses[0]).toMatchObject({ status: 200, body: { accepted: 1, rejected: [] } });
     const stored = (await storedEvents()).find((e) => e.name === "invite_sent");
@@ -143,7 +178,8 @@ describe("against the stub collector", () => {
   it("init(), identify() and track() store a full envelope at the stub", async () => {
     init({ endpoint, writeKey: "wk_test", appVersion: "1.4.2" });
     identify("u_123", { role: "admin" });
-    await track("delegate_assigned", { count: 1 }, { target: { type: "delegate", id: "d_456" } });
+    track("delegate_assigned", { count: 1 }, { target: { type: "delegate", id: "d_456" } });
+    await flush();
 
     const stored = await storedEvents();
     const event = stored.find((e) => e.name === "delegate_assigned");

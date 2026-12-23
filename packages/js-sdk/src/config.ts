@@ -3,7 +3,7 @@
 
 import { isStringOfLength } from "./checks.js";
 import type { Transport } from "./transport.js";
-import { warn, warnOnce } from "./warn.js";
+import { warn, warnOncePerPage } from "./warn.js";
 
 /** Settings after checking: everything the client needs, with defaults filled in. */
 export interface CheckedConfig {
@@ -26,7 +26,7 @@ const WRITE_KEY_HINT =
  */
 export function checkConfig(config: unknown): CheckedConfig | undefined {
   if (typeof config !== "object" || config === null) {
-    warnOnce("init() needs { endpoint, writeKey }, so analytics is turned off.");
+    warnOncePerPage("init() needs { endpoint, writeKey }, so analytics is turned off.");
     return undefined;
   }
   const { endpoint, writeKey, transport, debug, appVersion } = config as Record<string, unknown>;
@@ -38,7 +38,7 @@ export function checkConfig(config: unknown): CheckedConfig | undefined {
     transport === undefined || hasSend(transport) ? undefined : "transport has no send() function",
   ].filter((problem) => problem !== undefined);
   if (problems.length > 0 || typeof batchUrl !== "string") {
-    warnOnce(`${problems.join("; ")}. Analytics is turned off.`);
+    warnOncePerPage(`${problems.join("; ")}. Analytics is turned off.`);
     return undefined;
   }
 

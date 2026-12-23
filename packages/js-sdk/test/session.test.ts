@@ -33,7 +33,8 @@ const sessionOfNextEvent = async (
   client: ReturnType<typeof createClient>,
   transport: ReturnType<typeof memoryTransport>,
 ) => {
-  await client.track("csv_exported");
+  client.track("csv_exported");
+  await client.flush();
   return transport.events.at(-1)?.session_id;
 };
 

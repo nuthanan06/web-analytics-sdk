@@ -28,7 +28,8 @@ describe("an event's size", () => {
   ])("with %s, exactly 32 KB is sent", async (_case, fill) => {
     const { transport, client, warnings } = setup();
 
-    await client.track("note_saved", propertiesOfSize(MAX_EVENT_BYTES, fill));
+    client.track("note_saved", propertiesOfSize(MAX_EVENT_BYTES, fill));
+    await client.flush();
 
     expect(transport.events).toHaveLength(1);
     const [event] = transport.events;
@@ -44,7 +45,8 @@ describe("an event's size", () => {
   ])("with %s, one byte more is dropped, with a warning", async (_case, fill) => {
     const { transport, client, warnings } = setup();
 
-    await client.track("note_saved", propertiesOfSize(MAX_EVENT_BYTES + 1, fill));
+    client.track("note_saved", propertiesOfSize(MAX_EVENT_BYTES + 1, fill));
+    await client.flush();
 
     expect(transport.requests).toHaveLength(0);
     expect(warnings()).toEqual([
@@ -56,9 +58,10 @@ describe("an event's size", () => {
     const { client, warnings } = setup();
     const tooBig = propertiesOfSize(MAX_EVENT_BYTES + 1, "x");
 
-    await client.track("note_saved", tooBig);
-    await client.track("note_saved", tooBig);
-    await client.track("draft_saved", tooBig);
+    client.track("note_saved", tooBig);
+    client.track("note_saved", tooBig);
+    client.track("draft_saved", tooBig);
+    await client.flush();
 
     expect(warnings()).toHaveLength(2);
     expect(warnings()[1]).toContain("draft_saved was dropped");
@@ -69,7 +72,8 @@ describe("an event's size", () => {
     // Exactly the limit, plus a property that will be removed for its email.
     const properties = { ...propertiesOfSize(MAX_EVENT_BYTES, "x"), contact: "ada@example.com" };
 
-    await client.track("note_saved", properties);
+    client.track("note_saved", properties);
+    await client.flush();
 
     expect(transport.events).toHaveLength(1);
     expect(transport.events[0]?.properties).not.toHaveProperty("contact");
@@ -79,8 +83,9 @@ describe("an event's size", () => {
   it("doesn't stop the next, smaller event", async () => {
     const { transport, client } = setup();
 
-    await client.track("note_saved", propertiesOfSize(MAX_EVENT_BYTES + 1, "x"));
-    await client.track("note_saved", { short: "fine" });
+    client.track("note_saved", propertiesOfSize(MAX_EVENT_BYTES + 1, "x"));
+    client.track("note_saved", { short: "fine" });
+    await client.flush();
 
     expect(transport.events.map((event) => event.properties)).toEqual([{ short: "fine" }]);
   });
