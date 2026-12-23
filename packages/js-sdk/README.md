@@ -1,6 +1,6 @@
 # web-analytics-sdk (browser)
 
-Sends product events from the browser to your own collector. It queues events, sends them in batches, retries when the collector is struggling and saves what it couldn't send for the next page load; automatic events come in a later version.
+Sends product events from the browser to your own collector. It queues events, sends them in batches, retries when the collector is struggling, sends what's left as the page closes and saves anything still unsent for the next page load; automatic events come in a later version.
 
 ```ts
 import { flush, identify, init, reset, track } from "web-analytics-sdk";
@@ -79,7 +79,14 @@ The queue is copied to `localStorage`, so events the page couldn't send are sent
 - **On start, the client takes over what earlier page loads left** and sends it straight away. An event may be sent twice (say, the reply to its first send was lost), which is safe: it keeps its `event_id`, and the collector stores it once.
 - **Storage is only a backup.** If `localStorage` is missing, blocked, full or holds something unreadable, the SDK carries on in memory and never throws; a full storage warns once.
 
-Events tracked in the last second before the page closes aren't saved yet; that comes in a later version.
+## When the page closes
+
+On `pagehide`, and whenever the page becomes hidden (mobile browsers often discard hidden pages without a `pagehide`), the SDK:
+
+1. **Saves the queue at once**, without waiting for the next once-a-second save.
+2. **Sends what fits in one request with `fetch` `keepalive: true`**, so the request outlives the page: the oldest events first, in a body under 60 KB, since browsers cap keepalive bodies at 64 KB.
+
+Those events stay saved until the collector answers 200. If the page is gone before the answer, or the answer isn't a 200, the next page load sends them again; the collector stores each `event_id` once. A queue stopped by a 401 sends nothing.
 
 ## When the collector is struggling
 
