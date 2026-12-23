@@ -6,3 +6,4 @@ package-lock.json
 stub-collector/
 packages/py-sdk/
 *.md
+**/.next/
