@@ -9,7 +9,7 @@ const warnedOnce = new Set<string>();
  * Warn the first time a message comes up on this page, and stay quiet after. For setup problems,
  * which repeat each time init() runs again (React Strict Mode runs effects twice).
  */
-export function warnOnce(message: string): void {
+export function warnOncePerPage(message: string): void {
   if (warnedOnce.has(message)) return;
   warnedOnce.add(message);
   warn(message);

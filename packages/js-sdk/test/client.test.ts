@@ -11,11 +11,12 @@ afterEach(() => {
 });
 
 describe("createClient().track", () => {
-  it("sends one event in its own batch, right away", async () => {
+  it("sends events to {endpoint}/v1/batch with the write key", async () => {
     const transport = memoryTransport();
     const client = createClient({ ...config, transport });
 
-    await client.track("csv_exported", { row_count: 42, format: "csv" });
+    client.track("csv_exported", { row_count: 42, format: "csv" });
+    await client.flush();
 
     expect(transport.requests).toHaveLength(1);
     const [request] = transport.requests;
@@ -28,10 +29,12 @@ describe("createClient().track", () => {
 
   it("builds an event that matches the contract", async () => {
     const transport = memoryTransport();
-    await createClient({ ...config, transport }).track("csv_exported", {
+    const client = createClient({ ...config, transport });
+    client.track("csv_exported", {
       row_count: 42,
       note: null,
     });
+    await client.flush();
 
     const [event] = transport.events;
     expectMatchesSchema(event);
@@ -53,7 +56,9 @@ describe("createClient().track", () => {
     vi.stubGlobal("window", { innerWidth: 1440, innerHeight: 900.4 });
     const transport = memoryTransport();
 
-    await createClient({ ...config, transport }).track("csv_exported");
+    const client = createClient({ ...config, transport });
+    client.track("csv_exported");
+    await client.flush();
 
     const [event] = transport.events;
     expect(event?.page).toBe("/delegates");
@@ -63,7 +68,9 @@ describe("createClient().track", () => {
 
   it("leaves page null and viewport out outside a browser", async () => {
     const transport = memoryTransport();
-    await createClient({ ...config, transport }).track("csv_exported");
+    const client = createClient({ ...config, transport });
+    client.track("csv_exported");
+    await client.flush();
 
     const [event] = transport.events;
     expect(event?.page).toBeNull();
@@ -74,8 +81,9 @@ describe("createClient().track", () => {
     const transport = memoryTransport();
     const client = createClient({ ...config, transport });
 
-    await client.track("csv_exported");
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     const [first, second] = transport.events;
     expect(first?.event_id).not.toBe(second?.event_id);
@@ -85,7 +93,9 @@ describe("createClient().track", () => {
     vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
     const transport = memoryTransport();
 
-    await createClient({ ...config, transport }).track("csv_exported");
+    const client = createClient({ ...config, transport });
+    client.track("csv_exported");
+    await client.flush();
 
     const [event] = transport.events;
     expect(event?.event_id).toMatch(
@@ -97,16 +107,19 @@ describe("createClient().track", () => {
     const transport = memoryTransport();
     const properties = { row_count: 42 };
 
-    const sending = createClient({ ...config, transport }).track("csv_exported", properties);
+    const client = createClient({ ...config, transport });
+    client.track("csv_exported", properties);
     properties.row_count = 0;
-    await sending;
+    await client.flush();
 
     expect(transport.events[0]?.properties).toEqual({ row_count: 42 });
   });
 
   it("drops a trailing slash from the endpoint", async () => {
     const transport = memoryTransport();
-    await createClient({ ...config, endpoint: "https://collector.test/", transport }).track("a_b");
+    const client = createClient({ ...config, endpoint: "https://collector.test/", transport });
+    client.track("a_b");
+    await client.flush();
     expect(transport.requests[0]?.url).toBe("https://collector.test/v1/batch");
   });
 
@@ -116,7 +129,8 @@ describe("createClient().track", () => {
       ...config,
       transport: { send: () => Promise.reject(new TypeError("Failed to fetch")) },
     });
-    await expect(client.track("csv_exported")).resolves.toBeUndefined();
+    client.track("csv_exported");
+    await expect(client.flush()).resolves.toBeUndefined();
   });
 });
 
@@ -139,18 +153,21 @@ describe("delivery problems", () => {
     },
   }));
 
-  it("warns once when the collector answers 401, across two events", async () => {
+  it("warns once when the collector answers 401, across two batches", async () => {
     const warning = silencedWarn();
     const client = createClient({
       ...config,
       transport: memoryTransport(() => ({ status: 401, body: null })),
     });
 
-    await client.track("csv_exported");
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
+    client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(messages(warning)).toEqual([
-      "[web-analytics-sdk] the collector answered 401, so the event was dropped.",
+      "[web-analytics-sdk] the collector answered 401, so a batch of 1 event was dropped.",
     ]);
   });
 
@@ -162,11 +179,15 @@ describe("delivery problems", () => {
       transport: memoryTransport(() => ({ status: statuses.shift() ?? 200, body: null })),
     });
 
-    for (let i = 0; i < 3; i++) await client.track("csv_exported");
+    for (let i = 0; i < 3; i++) {
+      client.track("csv_exported");
+      client.track("csv_exported");
+      await client.flush();
+    }
 
     expect(messages(warning)).toEqual([
-      "[web-analytics-sdk] the collector answered 500, so the event was dropped.",
-      "[web-analytics-sdk] the collector answered 401, so the event was dropped.",
+      "[web-analytics-sdk] the collector answered 500, so a batch of 2 events was dropped.",
+      "[web-analytics-sdk] the collector answered 401, so a batch of 2 events was dropped.",
     ]);
   });
 
@@ -179,25 +200,29 @@ describe("delivery problems", () => {
       }),
     });
 
-    await expect(client.track("csv_exported")).resolves.toBeUndefined();
-    await expect(client.track("csv_exported")).resolves.toBeUndefined();
+    client.track("csv_exported");
+    await expect(client.flush()).resolves.toBeUndefined();
+    client.track("csv_exported");
+    await expect(client.flush()).resolves.toBeUndefined();
 
     expect(messages(warning)).toEqual([
-      "[web-analytics-sdk] sending failed (Failed to fetch), so the event was dropped.",
+      "[web-analytics-sdk] sending failed (Failed to fetch), so a batch of 1 event was dropped.",
     ]);
   });
 
   it("logs nothing about rejections when debug is off", async () => {
     const warning = silencedWarn();
-    await createClient({ ...config, transport: rejectEverything }).track("csv_exported");
+    const client = createClient({ ...config, transport: rejectEverything });
+    client.track("csv_exported");
+    await client.flush();
     expect(warning).not.toHaveBeenCalled();
   });
 
   it("logs each rejected event with its name, reason and detail when debug is on", async () => {
     const warning = silencedWarn();
-    await createClient({ ...config, transport: rejectEverything, debug: true }).track(
-      "csv_exported",
-    );
+    const client = createClient({ ...config, transport: rejectEverything, debug: true });
+    client.track("csv_exported");
+    await client.flush();
     expect(messages(warning)).toEqual([
       "[web-analytics-sdk] the collector rejected csv_exported: bad_envelope (name: should match the object_action pattern)",
     ]);
@@ -205,9 +230,9 @@ describe("delivery problems", () => {
 
   it("logs nothing for a 200 with no rejections, even with debug on", async () => {
     const warning = silencedWarn();
-    await createClient({ ...config, transport: memoryTransport(), debug: true }).track(
-      "csv_exported",
-    );
+    const client = createClient({ ...config, transport: memoryTransport(), debug: true });
+    client.track("csv_exported");
+    await client.flush();
     expect(warning).not.toHaveBeenCalled();
   });
 
@@ -223,7 +248,8 @@ describe("delivery problems", () => {
       transport: memoryTransport(() => ({ status: 200, body })),
       debug: true,
     });
-    await expect(client.track("csv_exported")).resolves.toBeUndefined();
+    client.track("csv_exported");
+    await expect(client.flush()).resolves.toBeUndefined();
     expect(warning).not.toHaveBeenCalled();
   });
 });
@@ -240,7 +266,8 @@ describe("init and track (the default client)", () => {
     const transport = memoryTransport();
 
     sdk.init({ ...config, transport });
-    await sdk.track("csv_exported", { row_count: 1 });
+    sdk.track("csv_exported", { row_count: 1 });
+    await sdk.flush();
 
     expect(transport.events.map((event) => event.name)).toEqual(["csv_exported"]);
   });
@@ -249,8 +276,9 @@ describe("init and track (the default client)", () => {
     const sdk = await freshSdk();
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-    await sdk.track("csv_exported");
-    await sdk.track("csv_exported");
+    sdk.track("csv_exported");
+    sdk.track("csv_exported");
+    await sdk.flush();
 
     expect(warning).toHaveBeenCalledOnce();
     expect(String(warning.mock.calls[0]?.[0])).toContain("before init()");
@@ -263,7 +291,8 @@ describe("init and track (the default client)", () => {
 
     sdk.init({ ...config, transport: first });
     sdk.init({ ...config, transport: second });
-    await sdk.track("csv_exported");
+    sdk.track("csv_exported");
+    await sdk.flush();
 
     expect(first.requests).toHaveLength(0);
     expect(second.requests).toHaveLength(1);
