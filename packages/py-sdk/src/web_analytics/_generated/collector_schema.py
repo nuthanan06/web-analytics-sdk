@@ -62,7 +62,7 @@ class Batch(TypedDict):
     """
     events_dropped: NotRequired[int]
     """
-    Events the SDK threw away because its queue was full, since the last batch it sent.
+    Events the SDK threw away because its queue was full, since the last batch the collector answered with a 200.
     """
     events: list[event_schema.AnalyticsEvent]
     """

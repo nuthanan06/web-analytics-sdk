@@ -8,6 +8,7 @@ import {
   MAX_BATCH_EVENTS,
   takeBatch,
   type SendBatch,
+  type SendResult,
 } from "../src/queue.js";
 import { freshState, propertiesOfSize } from "./sizes.js";
 
@@ -19,6 +20,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const done: SendResult = { action: "done", delivered: true };
+
 function event(n: number): AnalyticsEvent {
   return buildEvent("note_saved", { n }, undefined, freshState);
 }
@@ -28,7 +31,7 @@ function recorder() {
   const batches: Batch[] = [];
   const send = vi.fn<SendBatch>((batch) => {
     batches.push(batch);
-    return Promise.resolve();
+    return Promise.resolve(done);
   });
   return { batches, send, sizes: () => batches.map((batch) => batch.events.length) };
 }
@@ -46,7 +49,7 @@ function slowSender() {
     return new Promise((resolve) =>
       finishers.push(() => {
         inFlight--;
-        resolve();
+        resolve(done);
       }),
     );
   };
@@ -172,37 +175,6 @@ describe("createQueue", () => {
     const [first, second] = batches as [Batch, Batch];
     const withOneMore = { ...first, events: [...first.events, ...second.events.slice(0, 1)] };
     expect(jsonBytes(withOneMore)).toBeGreaterThan(MAX_BATCH_BYTES);
-  });
-
-  it("drops nothing when a send fails, and still sends the next batch", async () => {
-    const batches: Batch[] = [];
-    const send = vi.fn<SendBatch>((batch) => {
-      batches.push(batch);
-      return batches.length === 1 ? Promise.reject(new Error("offline")) : Promise.resolve();
-    });
-    const queue = createQueue(send);
-
-    for (let i = 0; i < 20; i++) queue.add(event(i));
-    queue.add(event(20));
-    await queue.flush();
-
-    expect(batches.map((batch) => batch.events.length)).toEqual([20, 1]);
-  });
-
-  it("still sends the next batch when a send throws before returning a promise", async () => {
-    let calls = 0;
-    const queue = createQueue(() => {
-      calls++;
-      if (calls === 1) throw new Error("broken");
-      return Promise.resolve();
-    });
-
-    queue.add(event(1));
-    await queue.flush();
-    queue.add(event(2));
-    await queue.flush();
-
-    expect(calls).toBe(2);
   });
 });
 

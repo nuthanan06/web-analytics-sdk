@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Batch } from "../src/index.js";
 import { memoryTransport } from "../src/testing.js";
-import { fetchTransport, type TransportRequest } from "../src/transport.js";
+import { fetchTransport, parseRetryAfter, type TransportRequest } from "../src/transport.js";
 
 const batch: Batch = {
   sent_at: "2026-12-22T14:02:15.000Z",
@@ -75,6 +75,72 @@ describe("fetchTransport", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("fetchTransport and slow or busy collectors", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A fetch that never answers, but stops when its signal aborts, as fetch does. */
+  const hangingFetch: typeof fetch = (_input, init) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        reject(init.signal?.reason as Error);
+      });
+    });
+
+  it("gives up after 10 seconds", async () => {
+    vi.useFakeTimers();
+    const sending = fetchTransport(hangingFetch).send(request);
+    const outcome = expect(sending).rejects.toThrow("no answer within 10 seconds");
+
+    await vi.advanceTimersByTimeAsync(9999);
+    let settled = false;
+    void sending.catch(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await outcome;
+  });
+
+  it("leaves no timer behind after an answer", async () => {
+    vi.useFakeTimers();
+    await fetchTransport(() => Promise.resolve(Response.json({}))).send(request);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("passes on Retry-After in seconds", async () => {
+    const fetchImpl = () =>
+      Promise.resolve(Response.json({}, { status: 429, headers: { "Retry-After": "7" } }));
+    await expect(fetchTransport(fetchImpl).send(request)).resolves.toEqual({
+      status: 429,
+      body: {},
+      retryAfter: 7,
+    });
+  });
+});
+
+describe("parseRetryAfter", () => {
+  it.each([
+    ["seconds", "120", 120],
+    ["zero", "0", 0],
+    ["spaces", " 5 ", 5],
+    ["missing", null, undefined],
+    ["nonsense", "soon", undefined],
+    ["a negative number", "-3", undefined],
+    ["a fraction", "1.5", undefined],
+  ])("%s", (_case, header, seconds) => {
+    expect(parseRetryAfter(header)).toBe(seconds);
+  });
+
+  it("turns an HTTP date into seconds from now", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-23T12:00:00Z") });
+    expect(parseRetryAfter("Wed, 23 Dec 2026 12:00:30 GMT")).toBe(30);
+    expect(parseRetryAfter("Wed, 23 Dec 2026 11:00:00 GMT")).toBe(0);
+    vi.useRealTimers();
   });
 });
 

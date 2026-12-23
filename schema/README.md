@@ -18,9 +18,12 @@ What the sender does with each answer:
 | 200 | Batch handled | Removes the whole batch from its queue. In debug mode, logs each rejected event and its reason. |
 | 400 | The body isn't a valid batch, including an empty `events` | Drops the batch and warns once. Resending can't fix it. |
 | 401 | Bad write key | Stops sending, keeps events queued, warns once. |
-| 413 | Over 100 events or 500 KB (512,000 bytes) | Splits the batch in half and sends each half. |
+| 413 | Over 100 events or 500 KB (512,000 bytes) | Splits the batch in half and sends each half. A single event that gets a 413 is dropped with a warning, since it can't be split. |
 | 429 | Rate-limited | Resends after `Retry-After` seconds if present, otherwise with backoff. |
-| 5xx or network error | Collector trouble | Resends with backoff: 1, 2, 4, 8 and 16 seconds plus jitter, then keeps the batch for the next page load or process start. |
+| 5xx, network error or timeout | Collector trouble | Resends with backoff: 1, 2, 4, 8 and 16 seconds plus jitter, then keeps the batch for the next page load or process start. |
+| Any other status | Not part of the contract | Treated like a 400: drops the batch and warns once. |
+
+A sender that has to drop events because its queue is full drops the oldest and reports how many in `events_dropped`, on every batch until one gets a 200.
 
 Resending is always safe: the collector drops any event whose `event_id` it has already stored, so delivery is at least once and storage is exactly once.
 

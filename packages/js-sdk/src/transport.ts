@@ -14,15 +14,20 @@ export interface TransportResponse {
   status: number;
   /** The parsed JSON body, or null when there was none or it wasn't JSON. */
   body: unknown;
+  /** From a Retry-After header, in seconds, when there was a readable one. */
+  retryAfter?: number;
 }
 
 /**
  * How a client sends batches. `send` resolves with whatever status the collector answered,
- * errors included, and rejects only when no answer arrived at all (a network error).
+ * errors included, and rejects only when no answer arrived at all (a network error or timeout).
  */
 export interface Transport {
   send(request: TransportRequest): Promise<TransportResponse>;
 }
+
+/** fetchTransport gives up on a request after this long, so a hung connection can be retried. */
+export const TIMEOUT_MS = 10_000;
 
 /** Sends batches with `fetch`. Pass your own `fetch` to wrap or replace it. */
 export function fetchTransport(fetchImpl?: typeof fetch): Transport {
@@ -30,14 +35,38 @@ export function fetchTransport(fetchImpl?: typeof fetch): Transport {
   const doFetch: typeof fetch = fetchImpl ?? ((input, init) => fetch(input, init));
   return {
     async send({ url, writeKey, batch }) {
-      const response = await doFetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Write-Key": writeKey },
-        body: JSON.stringify(batch),
-      });
-      return { status: response.status, body: parseJson(await response.text()) };
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        controller.abort(new Error(`no answer within ${String(TIMEOUT_MS / 1000)} seconds`));
+      }, TIMEOUT_MS);
+      try {
+        const response = await doFetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Write-Key": writeKey },
+          body: JSON.stringify(batch),
+          signal: controller.signal,
+        });
+        const body = parseJson(await response.text());
+        const retryAfter = parseRetryAfter(response.headers.get("Retry-After"));
+        return retryAfter === undefined
+          ? { status: response.status, body }
+          : { status: response.status, body, retryAfter };
+      } finally {
+        clearTimeout(timer);
+      }
     },
   };
+}
+
+/** Retry-After is either whole seconds or an HTTP date. Anything else is ignored. */
+export function parseRetryAfter(value: string | null): number | undefined {
+  if (value === null) return undefined;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return Number(text);
+  // An HTTP date always has letters (a day, a month, GMT). Date.parse alone reads "-3" as a date.
+  const date = /[a-z]/i.test(text) ? Date.parse(text) : NaN;
+  if (Number.isNaN(date)) return undefined;
+  return Math.max(0, Math.ceil((date - Date.now()) / 1000));
 }
 
 function parseJson(text: string): unknown {

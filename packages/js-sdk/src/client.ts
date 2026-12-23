@@ -5,9 +5,9 @@ import type { Batch, Rejection } from "./generated/collector.js";
 import type { Properties, Traits } from "./generated/event.js";
 import { createSessions } from "./session.js";
 import { prepareEvent } from "./prepare.js";
-import { createQueue } from "./queue.js";
-import { fetchTransport, type Transport } from "./transport.js";
-import { createWarnOncePerKey, warn } from "./warn.js";
+import { createQueue, type SendResult } from "./queue.js";
+import { fetchTransport, type Transport, type TransportResponse } from "./transport.js";
+import { createWarnOncePerKey, warn, type WarnOncePerKey } from "./warn.js";
 
 export interface ClientConfig {
   /** The collector's base URL, e.g. https://collector.example.com. Batches go to `{endpoint}/v1/batch`. */
@@ -81,25 +81,18 @@ export function createClient(config: ClientConfig): Client {
   };
   const sessions = createSessions();
 
-  /** Send one batch. Never rejects: a failed batch is dropped with a warning (no retries yet). */
-  const sendBatch = async (batch: Batch): Promise<void> => {
-    const events = batch.events.length === 1 ? "1 event" : `${String(batch.events.length)} events`;
+  /** Send one batch and say what the queue should do next. Never rejects. */
+  const sendBatch = async (batch: Batch): Promise<SendResult> => {
     try {
       const response = await transport.send({ url, writeKey: checked.writeKey, batch });
-      if (response.status !== 200) {
-        const status = String(response.status);
-        warnOnce(
-          `status:${status}`,
-          `the collector answered ${status}, so a batch of ${events} was dropped.`,
-        );
-        return;
-      }
-      if (checked.debug) logRejections(batch, response.body);
+      if (response.status === 200 && checked.debug) logRejections(batch, response.body);
+      return nextStep(response, batch, warnOnce);
     } catch (error) {
       warnOnce(
         "send-error",
-        `sending failed (${errorMessage(error)}), so a batch of ${events} was dropped.`,
+        `sending failed (${errorMessage(error)}), so the batch will be sent again.`,
       );
+      return { action: "retry" };
     }
   };
   const queue = createQueue(sendBatch);
@@ -148,6 +141,44 @@ export function createClient(config: ClientConfig): Client {
 
     flush: () => queue.flush(),
   };
+}
+
+/**
+ * What to do after the collector answered, following the status table in schema/README.md. Each
+ * status warns once per client, so a collector that's down doesn't flood the console.
+ */
+export function nextStep(
+  response: TransportResponse,
+  batch: Batch,
+  warnOnce: WarnOncePerKey,
+): SendResult {
+  const { status } = response;
+  const count = batch.events.length;
+  const events = count === 1 ? "1 event" : `${String(count)} events`;
+  const answered = `the collector answered ${String(status)}`;
+  if (status === 200) return { action: "done", delivered: true };
+  if (status === 401) {
+    warnOnce(
+      "status:401",
+      `${answered} (bad write key), so sending stopped until the next page load. Events are kept.`,
+    );
+    return { action: "stop" };
+  }
+  if (status === 413 && count > 1) return { action: "split" };
+  if (status === 413) {
+    warnOnce("status:413", `${answered} to a single event, so it was dropped.`);
+    return { action: "done", delivered: false };
+  }
+  if (status === 429 || status >= 500) {
+    warnOnce(`status:${String(status)}`, `${answered}, so the batch will be sent again.`);
+    // Only a 429 waits as long as Retry-After says; 5xx always backs off, and gives up.
+    return status === 429 && response.retryAfter !== undefined
+      ? { action: "retry", waitMs: response.retryAfter * 1000 }
+      : { action: "retry" };
+  }
+  // 400, and any status the contract doesn't list: resending can't fix it.
+  warnOnce(`status:${String(status)}`, `${answered}, so a batch of ${events} was dropped.`);
+  return { action: "done", delivered: false };
 }
 
 function logRejections(batch: Batch, body: unknown): void {
