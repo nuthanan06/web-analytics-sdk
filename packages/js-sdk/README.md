@@ -72,6 +72,19 @@ One per navigation:
 - **Route changes** are found by wrapping `history.pushState` and `history.replaceState` and listening to `popstate`, which covers Next.js, React Router and other routers. Only a change of pathname counts: a new query string or hash doesn't. The wrappers return exactly what the browser returns.
 - **One first load per page load**, even when `init()` runs twice.
 
+### `api_request_failed` and `api_request_slow`
+
+For the app's own `fetch` calls: `api_request_failed` when the answer is 400 or more or no answer comes (a network error), `api_request_slow` when a successful request takes over 2 seconds. A failed request is never also reported as slow.
+
+| Property | Value |
+| --- | --- |
+| `endpoint` | The URL's path only, with numbers, UUIDs and anything holding an email replaced by `:id`: `/api/delegates/42` becomes `/api/delegates/:id`. No host, query string or fragment |
+| `method` | `GET`, `POST` and so on |
+| `status_code` | The answer's status, or `null` after a network error |
+| `duration_ms` | Time until the answer's headers arrived |
+
+The app gets back the very promise `fetch` returned, so its own code sees no difference. Requests the app aborts aren't reported, and neither are the SDK's own.
+
 ## Identity, targets and sessions
 
 - **`identify(userId, traits)`** puts the user ID on every later event, and the traits in `context.traits`. The only allowed trait is `role`; others are dropped. An email, an empty ID or one over 128 characters is ignored with a warning. Identifying the same user again without traits keeps their traits.
