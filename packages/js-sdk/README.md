@@ -1,6 +1,18 @@
 # web-analytics-sdk (browser)
 
-Sends product events from the browser to your own collector. It queues events, sends them in batches, retries when the collector is struggling, sends what's left as the page closes and saves anything still unsent for the next page load; automatic events come in a later version.
+Sends product events from the browser to your own collector. It sends page views, failed requests, errors and rage clicks by itself, queues events, sends them in batches, retries when the collector is struggling, sends what's left as the page closes and saves anything still unsent for the next page load. It never throws into your app, never changes what your own code gets back, and never sends an email.
+
+## Install
+
+The package isn't on npm. It ships TypeScript source, so add it from a checkout of this repo, as [`examples/web`](../../examples/README.md) does:
+
+```json
+"dependencies": { "web-analytics-sdk": "file:../web-analytics-sdk/packages/js-sdk" }
+```
+
+The source imports its own files as `./name.js`, TypeScript's ESM style. Vite and Vitest resolve that by themselves. Webpack (including `next build --webpack`) needs `resolve.extensionAlias = { ".js": [".ts", ".tsx", ".js"] }` and `transpilePackages: ["web-analytics-sdk"]` in Next.js; see `examples/web/next.config.ts`. Turbopack can't map these yet.
+
+## Use
 
 ```ts
 import { flush, identify, init, reset, track } from "web-analytics-sdk";

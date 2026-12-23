@@ -2,7 +2,12 @@
 
 Lightweight analytics SDKs for the browser and Python that batch, retry and deliver product events to your own collector.
 
-The repo is being built in small steps. Step 0 was the contract and a stub collector; step 1, a browser SDK that sends one event at a time; step 2 added the full envelope, identity, sessions and config checks; step 3 removes emails and drops oversized events before sending; step 4 queues events and sends them in batches; step 6 makes delivery reliable, with retries, events saved for the next page load and a last send as the page closes ([`packages/js-sdk`](packages/js-sdk/README.md)). Nothing is production-ready yet.
+- **Browser SDK** ([`packages/js-sdk`](packages/js-sdk/README.md)): `track()`, `identify()`, automatic page views, failed and slow requests, JavaScript errors and rage clicks, TanStack Query timings. It batches, retries, sends what's left as the page closes, and saves anything unsent for the next page load.
+- **Python SDK** ([`packages/py-sdk`](packages/py-sdk/README.md)): `track()` for outcomes only the server knows, sent from a background thread with the same batching and retries. Safe in forking servers and job queues.
+- **One contract** ([`schema/`](schema/README.md)): both SDKs send the same event to `POST /v1/batch`, apply the same rules (shared cases in `shared-tests/`) and never send an email.
+- **A stub collector** ([`stub-collector/`](stub-collector/README.md)) for development and tests, and an **example app** ([`examples/`](examples/README.md)): a Next.js app and FastAPI backend whose events a Playwright test checks in CI.
+
+To see it working, follow [`examples/README.md`](examples/README.md).
 
 ## Layout
 

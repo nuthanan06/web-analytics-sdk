@@ -2,4 +2,4 @@
 export const SCHEMA_VERSION = 1 as const;
 
 /** This SDK's version, sent as context.sdk_version. */
-export const SDK_VERSION = "0.8.0";
+export const SDK_VERSION = "1.0.0";
