@@ -5,9 +5,18 @@ import { warn } from "./warn.js";
 let defaultClient: Client | undefined;
 let warnedBeforeInit = false;
 
-/** Set up the default client the other functions use. Calling it again replaces that client. */
+/**
+ * Set up the default client the other functions use, with automatic events on unless
+ * `autocapture: false`. Calling it again replaces that client and stops its automatic events.
+ */
 export function init(config: ClientConfig): Client {
-  defaultClient = createClient(config);
+  defaultClient?.stopAutocapture();
+  // Apps calling from JavaScript may pass anything; createClient() warns about a config that isn't
+  // an object, so only an object gets the default.
+  const given = config as unknown;
+  defaultClient = createClient(
+    typeof given === "object" && given !== null ? { autocapture: true, ...config } : config,
+  );
   return defaultClient;
 }
 

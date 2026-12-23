@@ -52,6 +52,14 @@ The write key ends up in the bundle, which is fine: it can only add events, neve
 
 A `debug` that isn't `true` or `false`, or an `appVersion` outside 1 to 64 characters, only warns and is ignored.
 
+## Automatic events
+
+With `autocapture` on, the SDK sends some events without any code in the app. It's on by default for `init()` and off for `createClient()`; pass `autocapture: false` to `init()` to turn it off. Nothing runs outside a browser, so server rendering is safe.
+
+Calling `init()` again (React Strict Mode runs effects twice) stops the old client's automatic events before starting the new one's. `client.stopAutocapture()` stops them on any client.
+
+The events themselves arrive in the next versions.
+
 ## Identity, targets and sessions
 
 - **`identify(userId, traits)`** puts the user ID on every later event, and the traits in `context.traits`. The only allowed trait is `role`; others are dropped. An email, an empty ID or one over 128 characters is ignored with a warning. Identifying the same user again without traits keeps their traits.
