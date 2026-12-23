@@ -4,6 +4,7 @@ import type { EventState, Target } from "./event.js";
 import type { Batch, Rejection } from "./generated/collector.js";
 import type { Properties, Traits } from "./generated/event.js";
 import { createSessions } from "./session.js";
+import { createQueueStore } from "./storage.js";
 import { prepareEvent } from "./prepare.js";
 import { createQueue, type SendResult } from "./queue.js";
 import { fetchTransport, type Transport, type TransportResponse } from "./transport.js";
@@ -95,7 +96,15 @@ export function createClient(config: ClientConfig): Client {
       return { action: "retry" };
     }
   };
-  const queue = createQueue(sendBatch);
+  // A copy of the queue is saved, so the next page load can send what this one couldn't.
+  const store = createQueueStore(url, checked.writeKey, warnOnce);
+  const queue = createQueue(sendBatch, {
+    onChange: () => {
+      store.save(() => queue.snapshot());
+    },
+  });
+  const left = store.takeOver();
+  if (left.events.length > 0 || left.dropped > 0) queue.restore(left);
 
   return {
     identify(userId, traits) {
