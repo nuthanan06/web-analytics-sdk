@@ -19,7 +19,8 @@ afterEach(() => {
 describe("identify", () => {
   it("leaves user_id null before identify", async () => {
     const { transport, client } = setup();
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
     expect(transport.events[0]?.user_id).toBeNull();
     expect(transport.events[0]?.context).not.toHaveProperty("traits");
   });
@@ -28,8 +29,9 @@ describe("identify", () => {
     const { transport, client } = setup();
 
     client.identify("u_123", { role: "admin" });
-    await client.track("csv_exported");
-    await client.track("delegate_assigned");
+    client.track("csv_exported");
+    client.track("delegate_assigned");
+    await client.flush();
 
     for (const event of transport.events) {
       expect(event.user_id).toBe("u_123");
@@ -43,7 +45,8 @@ describe("identify", () => {
 
     client.identify("u_123", { role: "admin" });
     client.identify("u_123");
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.context.traits).toEqual({ role: "admin" });
   });
@@ -53,7 +56,8 @@ describe("identify", () => {
 
     client.identify("u_123", { role: "admin" });
     client.identify("u_456");
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.user_id).toBe("u_456");
     expect(transport.events[0]?.context).not.toHaveProperty("traits");
@@ -64,7 +68,8 @@ describe("identify", () => {
 
     // Apps calling from JavaScript can pass anything.
     client.identify("u_123", { role: "admin", email: "ada@example.com" } as { role: string });
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.context.traits).toEqual({ role: "admin" });
   });
@@ -78,7 +83,8 @@ describe("identify", () => {
     const { transport, client } = setup();
 
     client.identify("u_123", { role } as { role: string });
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.user_id).toBe("u_123");
     expect(transport.events[0]?.context).not.toHaveProperty("traits");
@@ -96,7 +102,8 @@ describe("identify", () => {
     const { transport, client } = setup();
 
     client.identify(userId as string);
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.user_id).toBeNull();
     expect(warning).toHaveBeenCalledOnce();
@@ -108,7 +115,8 @@ describe("identify", () => {
 
     client.identify("u_123");
     client.identify("ada@example.com");
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.user_id).toBe("u_123");
   });
@@ -120,7 +128,8 @@ describe("identify with null traits", () => {
 
     client.identify("u_123", { role: "admin" });
     client.identify("u_456", null as unknown as undefined);
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.user_id).toBe("u_456");
     expect(transport.events[0]?.context).not.toHaveProperty("traits");
@@ -132,7 +141,8 @@ describe("identify with null traits", () => {
 
     client.identify("u_123", { role: "admin" });
     client.identify("u_123", null as unknown as undefined);
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.context.traits).toEqual({ role: "admin" });
     expectMatchesSchema(transport.events[0]);
@@ -150,7 +160,8 @@ describe("identify with null traits", () => {
     expect(() => {
       client.identify("u_123", traits as unknown as undefined);
     }).not.toThrow();
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.user_id).toBe("u_123");
     expectMatchesSchema(transport.events[0]);
@@ -163,7 +174,8 @@ describe("reset", () => {
 
     client.identify("u_123", { role: "admin" });
     client.reset();
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.user_id).toBeNull();
     expect(transport.events[0]?.context).not.toHaveProperty("traits");
@@ -174,7 +186,8 @@ describe("track's target option", () => {
   it("fills target_type and target_id", async () => {
     const { transport, client } = setup();
 
-    await client.track("delegate_assigned", {}, { target: { type: "delegate", id: "d_456" } });
+    client.track("delegate_assigned", {}, { target: { type: "delegate", id: "d_456" } });
+    await client.flush();
 
     expect(transport.events[0]).toMatchObject({ target_type: "delegate", target_id: "d_456" });
     expectMatchesSchema(transport.events[0]);
@@ -182,7 +195,8 @@ describe("track's target option", () => {
 
   it("leaves them null without a target", async () => {
     const { transport, client } = setup();
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
     expect(transport.events[0]).toMatchObject({ target_type: null, target_id: null });
   });
 });
@@ -222,7 +236,8 @@ describe("track's target option, when it's wrong", () => {
     const warning = silencedWarn();
     const { transport, client } = setup();
 
-    await client.track("delegate_assigned", { count: 1 }, { target: target as Target });
+    client.track("delegate_assigned", { count: 1 }, { target: target as Target });
+    await client.flush();
 
     expect(transport.events).toHaveLength(1);
     expect(transport.events[0]).toMatchObject({
@@ -241,13 +256,14 @@ describe("track's target option, when it's wrong", () => {
     const warning = silencedWarn();
     const { transport, client } = setup();
 
-    await client.track(
+    client.track(
       "delegate_assigned",
       {},
       { target: { type: "delegate", id: 456 as unknown as string } },
     );
-    await client.track("delegate_assigned", {}, { target: { type: "Delegate", id: "d_1" } });
-    await client.track("delegate_assigned", {}, { target: { type: "delegate", id: "d_2" } });
+    client.track("delegate_assigned", {}, { target: { type: "Delegate", id: "d_1" } });
+    client.track("delegate_assigned", {}, { target: { type: "delegate", id: "d_2" } });
+    await client.flush();
 
     expect(warning).toHaveBeenCalledOnce();
     expect(transport.events.map((event) => event.target_id)).toEqual([null, null, "d_2"]);
@@ -258,7 +274,8 @@ describe("track's target option, when it's wrong", () => {
     const warning = silencedWarn();
     const { transport, client } = setup();
 
-    await client.track("csv_exported", {}, { target: null as unknown as Target });
+    client.track("csv_exported", {}, { target: null as unknown as Target });
+    await client.flush();
 
     expect(transport.events[0]).toMatchObject({ target_type: null, target_id: null });
     expectMatchesSchema(transport.events[0]);
@@ -269,14 +286,16 @@ describe("track's target option, when it's wrong", () => {
 describe("appVersion", () => {
   it("is sent as context.app_version", async () => {
     const { transport, client } = setup({ appVersion: "1.4.2" });
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
     expect(transport.events[0]?.context.app_version).toBe("1.4.2");
     expectMatchesSchema(transport.events[0]);
   });
 
   it("is left out when not set", async () => {
     const { transport, client } = setup();
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
     expect(transport.events[0]?.context).not.toHaveProperty("app_version");
   });
 
@@ -287,8 +306,9 @@ describe("appVersion", () => {
     const warning = silencedWarn();
     const { transport, client } = setup({ appVersion });
 
-    await client.track("csv_exported");
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.events[0]?.context).not.toHaveProperty("app_version");
     expect(warning).toHaveBeenCalledOnce();
@@ -308,9 +328,11 @@ describe("the default client", () => {
     sdk.init({ ...config, transport });
 
     sdk.identify("u_123", { role: "admin" });
-    await sdk.track("csv_exported", {}, { target: { type: "delegate", id: "d_456" } });
+    sdk.track("csv_exported", {}, { target: { type: "delegate", id: "d_456" } });
+    await sdk.flush();
     sdk.reset();
-    await sdk.track("csv_exported");
+    sdk.track("csv_exported");
+    await sdk.flush();
 
     expect(transport.events.map((event) => event.user_id)).toEqual(["u_123", null]);
     expect(transport.events[0]?.target_id).toBe("d_456");
@@ -321,7 +343,8 @@ describe("the default client", () => {
     const warning = silencedWarn();
 
     sdk.identify("u_123");
-    await sdk.track("csv_exported");
+    sdk.track("csv_exported");
+    await sdk.flush();
     sdk.reset();
 
     expect(warning).toHaveBeenCalledOnce();

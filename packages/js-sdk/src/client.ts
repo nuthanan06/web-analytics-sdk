@@ -5,6 +5,7 @@ import type { Batch, Rejection } from "./generated/collector.js";
 import type { Properties, Traits } from "./generated/event.js";
 import { createSessions } from "./session.js";
 import { prepareEvent } from "./prepare.js";
+import { createQueue } from "./queue.js";
 import { fetchTransport, type Transport } from "./transport.js";
 import { createWarnOncePerKey, warn } from "./warn.js";
 
@@ -33,11 +34,19 @@ export interface Client {
    */
   identify(userId: string, traits?: Traits): void;
   /**
-   * Record an event and send it. Resolves once the send has finished, whatever the outcome, and
-   * never rejects: analytics must not break the app.
+   * Record an event. It's queued and sent with the next batch: as soon as 20 are waiting, or 5
+   * seconds after the first of them. Never throws: analytics must not break the app.
    */
-  track(name: string, properties?: Properties, options?: TrackOptions): Promise<void>;
-  /** On sign-out: forget the user and their traits, and start a new session. */
+  track(name: string, properties?: Properties, options?: TrackOptions): void;
+  /**
+   * Send every queued event now. Resolves once they, and any batch already being sent, are sent
+   * or dropped. Never rejects, and sends nothing when nothing is queued.
+   */
+  flush(): Promise<void>;
+  /**
+   * On sign-out: send what's queued, then forget the user and their traits, and start a new
+   * session. Events tracked before keep the user they had.
+   */
   reset(): void;
 }
 
@@ -47,7 +56,8 @@ export interface Client {
  */
 export const noopClient: Client = Object.freeze({
   identify: () => undefined,
-  track: () => Promise.resolve(),
+  track: () => undefined,
+  flush: () => Promise.resolve(),
   reset: () => undefined,
 });
 
@@ -71,6 +81,29 @@ export function createClient(config: ClientConfig): Client {
   };
   const sessions = createSessions();
 
+  /** Send one batch. Never rejects: a failed batch is dropped with a warning (no retries yet). */
+  const sendBatch = async (batch: Batch): Promise<void> => {
+    const events = batch.events.length === 1 ? "1 event" : `${String(batch.events.length)} events`;
+    try {
+      const response = await transport.send({ url, writeKey: checked.writeKey, batch });
+      if (response.status !== 200) {
+        const status = String(response.status);
+        warnOnce(
+          `status:${status}`,
+          `the collector answered ${status}, so a batch of ${events} was dropped.`,
+        );
+        return;
+      }
+      if (checked.debug) logRejections(batch, response.body);
+    } catch (error) {
+      warnOnce(
+        "send-error",
+        `sending failed (${errorMessage(error)}), so a batch of ${events} was dropped.`,
+      );
+    }
+  };
+  const queue = createQueue(sendBatch);
+
   return {
     identify(userId, traits) {
       if (!isStringOfLength(userId, 1, 128)) {
@@ -90,41 +123,30 @@ export function createClient(config: ClientConfig): Client {
     },
 
     reset() {
+      // Sent with the user they were tracked with; reset() doesn't wait for it.
+      void queue.flush();
       identity.userId = null;
       identity.traits = undefined;
       sessions.reset();
     },
 
-    async track(name, properties = {}, options = {}) {
+    track(name, properties = {}, options = {}) {
       try {
+        // Built now, so the event keeps the user, session and timestamp of this call.
         const event = prepareEvent(
           { name, properties, target: (options as TrackOptions | null)?.target },
           { eventState: () => ({ ...identity, sessionId: sessions.current() }), warnOnce },
         );
-        if (!event) return;
-        const batch: Batch = {
-          sent_at: new Date().toISOString(),
-          events_dropped: 0,
-          events: [event],
-        };
-        const response = await transport.send({ url, writeKey: checked.writeKey, batch });
-        // No retries yet: whatever went wrong, the event is dropped.
-        if (response.status !== 200) {
-          const status = String(response.status);
-          warnOnce(
-            `status:${status}`,
-            `the collector answered ${status}, so the event was dropped.`,
-          );
-          return;
-        }
-        if (checked.debug) logRejections(batch, response.body);
+        if (event) queue.add(event);
       } catch (error) {
         warnOnce(
-          "send-error",
-          `sending failed (${errorMessage(error)}), so the event was dropped.`,
+          "track-error",
+          `track() failed (${errorMessage(error)}), so the event was dropped.`,
         );
       }
     },
+
+    flush: () => queue.flush(),
   };
 }
 

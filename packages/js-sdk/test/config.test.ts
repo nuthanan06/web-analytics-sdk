@@ -74,7 +74,8 @@ describe("a config that can't work turns analytics off", () => {
 
     // Settings usually come from environment variables, so they can be anything at runtime.
     const client = sdk.createClient({ transport, ...settings } as unknown as typeof config);
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(client).toBe(sdk.noopClient);
     expect(transport.requests).toHaveLength(0);
@@ -125,8 +126,9 @@ describe("an app with no collector configured", () => {
       });
     }
     sdk.identify("u_123", { role: "admin" });
-    await sdk.track("csv_exported", { row_count: 42 });
-    await sdk.track("delegate_assigned", {}, { target: { type: "delegate", id: "d_456" } });
+    sdk.track("csv_exported", { row_count: 42 });
+    sdk.track("delegate_assigned", {}, { target: { type: "delegate", id: "d_456" } });
+    await sdk.flush();
     sdk.reset();
 
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -137,7 +139,10 @@ describe("an app with no collector configured", () => {
   it("the no-op client can't be changed by accident", async () => {
     const { noopClient } = await freshSdk();
     expect(Object.isFrozen(noopClient)).toBe(true);
-    await expect(noopClient.track("csv_exported")).resolves.toBeUndefined();
+    expect(() => {
+      noopClient.track("csv_exported");
+    }).not.toThrow();
+    await expect(noopClient.flush()).resolves.toBeUndefined();
   });
 });
 
@@ -155,7 +160,8 @@ describe("settings that only turn a feature off", () => {
     }));
 
     const client = sdk.createClient({ ...config, transport, debug: "yes" as unknown as boolean });
-    await client.track("csv_exported");
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.requests).toHaveLength(1);
     expect(warnings(warning)).toEqual([
@@ -176,7 +182,9 @@ describe("settings that only turn a feature off", () => {
     const sdk = await freshSdk();
     const transport = memoryTransport();
 
-    await sdk.createClient({ endpoint, writeKey: "wk_test", transport }).track("csv_exported");
+    const client = sdk.createClient({ endpoint, writeKey: "wk_test", transport });
+    client.track("csv_exported");
+    await client.flush();
 
     expect(transport.requests[0]?.url).toBe(url);
   });

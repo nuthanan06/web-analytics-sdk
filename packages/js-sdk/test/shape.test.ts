@@ -136,7 +136,8 @@ describe("track() with an event the collector would reject", () => {
     const transport = memoryTransport();
     const client = createClient({ ...config, transport });
 
-    await client.track("csv_exported", { tags: ["a", "b"] } as unknown as Properties);
+    client.track("csv_exported", { tags: ["a", "b"] } as unknown as Properties);
+    await client.flush();
 
     expect(transport.requests).toHaveLength(0);
     expect(warning).toHaveBeenCalledExactlyOnceWith(
@@ -148,9 +149,10 @@ describe("track() with an event the collector would reject", () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const client = createClient({ ...config, transport: memoryTransport() });
 
-    await client.track("hello");
-    await client.track("hello");
-    await client.track("csv_exported", { ratio: NaN });
+    client.track("hello");
+    client.track("hello");
+    client.track("csv_exported", { ratio: NaN });
+    await client.flush();
 
     expect(warning).toHaveBeenCalledTimes(2);
   });
@@ -159,7 +161,8 @@ describe("track() with an event the collector would reject", () => {
     const transport = memoryTransport();
     const client = createClient({ ...config, transport });
 
-    await client.track("note_saved", { cut: "hi 😀".slice(0, 4), whole: "hi 😀" });
+    client.track("note_saved", { cut: "hi 😀".slice(0, 4), whole: "hi 😀" });
+    await client.flush();
 
     expect(transport.events[0]?.properties).toEqual({ cut: "hi \uFFFD", whole: "hi 😀" });
   });
@@ -169,9 +172,10 @@ describe("track() with an event the collector would reject", () => {
     const transport = memoryTransport();
     const client = createClient({ ...config, transport });
 
-    await client.track("csv_exported");
-    await client.track("hello");
-    await client.track("delegate_assigned", {}, { target: { type: "delegate", id: "d_456" } });
+    client.track("csv_exported");
+    client.track("hello");
+    client.track("delegate_assigned", {}, { target: { type: "delegate", id: "d_456" } });
+    await client.flush();
 
     expect(transport.events.map((event) => event.name)).toEqual([
       "csv_exported",
