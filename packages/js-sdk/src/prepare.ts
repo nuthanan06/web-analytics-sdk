@@ -1,6 +1,7 @@
 // Everything track() does before sending, as a short list of small steps. The result is an event
 // ready to send, or undefined when it must be dropped. Each step warns about what it changed.
 
+import { jsonBytes } from "./bytes.js";
 import { containsEmail, isStringOfLength } from "./checks.js";
 import { buildEvent, type EventState, type Target } from "./event.js";
 import type { AnalyticsEvent, Properties } from "./generated/event.js";
@@ -32,11 +33,10 @@ export function prepareEvent(call: TrackCall, client: PrepareContext): Analytics
 
 /** The collector rejects a bigger event, counted in UTF-8 bytes of compact JSON. */
 export const MAX_EVENT_BYTES = 32 * 1024;
-const utf8 = new TextEncoder();
 
 /** An event's size as the collector counts it: compact JSON, in UTF-8 bytes. */
 export function eventBytes(event: AnalyticsEvent): number {
-  return utf8.encode(JSON.stringify(event)).length;
+  return jsonBytes(event);
 }
 
 /** Drop an event the collector would reject for its name or properties. */
