@@ -108,6 +108,29 @@ Three or more clicks on one element within a second: usually something that look
 
 A click inside a button or link counts for that button or link. Text inputs, text areas and editable text are ignored, since clicking several times there is normal. Add `data-analytics="..."` to an element to give it a stable name in these events.
 
+## TanStack Query
+
+To send `query_completed` for every fetch your [TanStack Query](https://tanstack.com/query) client makes:
+
+```ts
+import { QueryClient } from "@tanstack/react-query";
+import { instrumentQueries } from "web-analytics-sdk/tanstack-query";
+
+const queryClient = new QueryClient();
+const stop = instrumentQueries(queryClient); // sends with the client init() set up
+```
+
+Pass `{ client }` as a second argument to send with a client from `createClient()` instead. `@tanstack/query-core` v5 is an optional peer dependency: apps without TanStack Query don't need it, and the main entry point never loads this code.
+
+| Property | Value |
+| --- | --- |
+| `query` | The first part of the query key, if it's a string (`["delegates", { page: 2 }]` gives `"delegates"`); otherwise `null` |
+| `status` | `"success"` or `"error"` |
+| `duration_ms` | From the start of the fetch to its end, retries included |
+| `row_count` | The data's length if it's an array; otherwise `null` |
+
+One event per fetch: retries count as part of the same fetch, and callers sharing a fetch get one event. Nothing is sent for answers from the cache, for `setQueryData()`, or for cancelled fetches.
+
 ## Identity, targets and sessions
 
 - **`identify(userId, traits)`** puts the user ID on every later event, and the traits in `context.traits`. The only allowed trait is `role`; others are dropped. An email, an empty ID or one over 128 characters is ignored with a warning. Identifying the same user again without traits keeps their traits.
