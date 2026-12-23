@@ -9,7 +9,7 @@ Everything the SDKs and any collector agree on. The JSON Schema files are the so
 
 ## Sending a batch
 
-`POST {ANALYTICS_ENDPOINT}/v1/batch` with `Content-Type: application/json` and `X-Write-Key: <write key>`. 1 to 100 events and at most 500 KB per request; a sender with nothing queued sends nothing.
+`POST {ANALYTICS_ENDPOINT}/v1/batch` with `Content-Type: application/json` and `X-Write-Key: <write key>`. 1 to 100 events and at most 500 KB per request: 512,000 bytes of request body in UTF-8. A sender with nothing queued sends nothing.
 
 What the sender does with each answer:
 
@@ -18,7 +18,7 @@ What the sender does with each answer:
 | 200 | Batch handled | Removes the whole batch from its queue. In debug mode, logs each rejected event and its reason. |
 | 400 | The body isn't a valid batch, including an empty `events` | Drops the batch and warns once. Resending can't fix it. |
 | 401 | Bad write key | Stops sending, keeps events queued, warns once. |
-| 413 | Over 100 events or 500 KB | Splits the batch in half and sends each half. |
+| 413 | Over 100 events or 500 KB (512,000 bytes) | Splits the batch in half and sends each half. |
 | 429 | Rate-limited | Resends after `Retry-After` seconds if present, otherwise with backoff. |
 | 5xx or network error | Collector trouble | Resends with backoff: 1, 2, 4, 8 and 16 seconds plus jitter, then keeps the batch for the next page load or process start. |
 
