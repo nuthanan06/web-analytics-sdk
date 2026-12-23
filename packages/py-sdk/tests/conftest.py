@@ -13,7 +13,7 @@ from typing import Any
 
 import jsonschema
 import pytest
-from web_analytics import _warn
+from web_analytics import _client, _warn
 
 REPO = Path(__file__).resolve().parents[3]
 EVENT_SCHEMA = json.loads((REPO / "schema" / "event.schema.json").read_text())
@@ -31,6 +31,14 @@ def fresh_process_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_warn, "_warned_in_process", set())
     monkeypatch.delenv("ANALYTICS_ENDPOINT", raising=False)
     monkeypatch.delenv("ANALYTICS_WRITE_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_exit_flush_for_test_clients() -> Iterator[None]:
+    """Clients a test leaves failing on purpose would hold up pytest's exit for their flush.
+    The exit flush is tested in a subprocess (test_background.py)."""
+    yield
+    _client._live.clear()
 
 
 def _free_port() -> int:

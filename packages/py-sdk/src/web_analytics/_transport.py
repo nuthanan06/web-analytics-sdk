@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from email.message import Message
+from email.utils import parsedate_to_datetime
 from typing import Protocol
 
 from ._generated.collector_schema import Batch
@@ -28,6 +31,8 @@ class TransportResponse:
     status: int
     body: object = None
     """The parsed JSON body, or None when there was none or it wasn't JSON."""
+    retry_after: float | None = None
+    """From a Retry-After header, in seconds, when there was a readable one."""
 
 
 class Transport(Protocol):
@@ -51,7 +56,11 @@ class UrllibTransport:
         except urllib.error.HTTPError as error:
             # An answer, just not a 2xx one.
             with error:
-                return TransportResponse(status=error.code, body=_parse(error.read()))
+                return TransportResponse(
+                    status=error.code,
+                    body=_parse(error.read()),
+                    retry_after=parse_retry_after(error.headers),
+                )
 
 
 def _parse(body: bytes) -> object:
@@ -59,3 +68,18 @@ def _parse(body: bytes) -> object:
         return json.loads(body)
     except ValueError:
         return None
+
+
+def parse_retry_after(headers: Message | None) -> float | None:
+    """Seconds to wait, from Retry-After as seconds or an HTTP date; None if missing or unreadable."""
+    value = headers.get("Retry-After") if headers is not None else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.isdigit():
+        return float(text)
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+    return max(0.0, when.timestamp() - time.time())
