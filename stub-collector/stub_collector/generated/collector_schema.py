@@ -93,7 +93,7 @@ class Batch(BaseModel):
     """
     events_dropped: Annotated[int | None, Field(ge=0)] = 0
     """
-    Events the SDK threw away because its queue was full, since the last batch it sent.
+    Events the SDK threw away because its queue was full, since the last batch the collector answered with a 200.
     """
     events: Annotated[
         list[event_schema.AnalyticsEvent], Field(max_length=100, min_length=1)

@@ -153,31 +153,27 @@ describe("delivery problems", () => {
     },
   }));
 
-  it("warns once when the collector answers 401, across two batches", async () => {
+  it("stops sending after a 401, keeping events, and warns once", async () => {
     const warning = silencedWarn();
-    const client = createClient({
-      ...config,
-      transport: memoryTransport(() => ({ status: 401, body: null })),
-    });
+    const transport = memoryTransport(() => ({ status: 401, body: null }));
+    const client = createClient({ ...config, transport });
 
     client.track("csv_exported");
     await client.flush();
     client.track("csv_exported");
-    client.track("csv_exported");
     await client.flush();
 
+    expect(transport.requests).toHaveLength(1);
     expect(messages(warning)).toEqual([
-      "[web-analytics-sdk] the collector answered 401, so a batch of 1 event was dropped.",
+      "[web-analytics-sdk] the collector answered 401 (bad write key), so sending stopped until the next page load. Events are kept.",
     ]);
   });
 
-  it("warns once more for each different status", async () => {
+  it("drops a batch the collector can't read, warning once for each status", async () => {
     const warning = silencedWarn();
-    const statuses = [500, 401, 500];
-    const client = createClient({
-      ...config,
-      transport: memoryTransport(() => ({ status: statuses.shift() ?? 200, body: null })),
-    });
+    const statuses = [400, 418, 400];
+    const transport = memoryTransport(() => ({ status: statuses.shift() ?? 200, body: null }));
+    const client = createClient({ ...config, transport });
 
     for (let i = 0; i < 3; i++) {
       client.track("csv_exported");
@@ -185,13 +181,15 @@ describe("delivery problems", () => {
       await client.flush();
     }
 
+    expect(transport.requests).toHaveLength(3);
     expect(messages(warning)).toEqual([
-      "[web-analytics-sdk] the collector answered 500, so a batch of 2 events was dropped.",
-      "[web-analytics-sdk] the collector answered 401, so a batch of 2 events was dropped.",
+      "[web-analytics-sdk] the collector answered 400, so a batch of 2 events was dropped.",
+      "[web-analytics-sdk] the collector answered 418, so a batch of 2 events was dropped.",
     ]);
   });
 
-  it("warns once on a network error, with its message, and still resolves", async () => {
+  it("warns once on a network error, with its message, and flush() still resolves", async () => {
+    vi.useFakeTimers();
     const warning = silencedWarn();
     const client = createClient({
       ...config,
@@ -202,12 +200,12 @@ describe("delivery problems", () => {
 
     client.track("csv_exported");
     await expect(client.flush()).resolves.toBeUndefined();
-    client.track("csv_exported");
-    await expect(client.flush()).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2000);
 
     expect(messages(warning)).toEqual([
-      "[web-analytics-sdk] sending failed (Failed to fetch), so a batch of 1 event was dropped.",
+      "[web-analytics-sdk] sending failed (Failed to fetch), so the batch will be sent again.",
     ]);
+    vi.useRealTimers();
   });
 
   it("logs nothing about rejections when debug is off", async () => {

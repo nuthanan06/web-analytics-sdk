@@ -116,9 +116,9 @@ describe("track() and batches", () => {
     }
   });
 
-  it("still sends the next batch after one fails, warning once", async () => {
+  it("still sends the next batch after one is dropped, warning once", async () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const statuses = [500];
+    const statuses = [400];
     const transport = memoryTransport(() => ({ status: statuses.shift() ?? 200, body: null }));
     const client = createClient({ ...config, transport });
 
@@ -127,7 +127,7 @@ describe("track() and batches", () => {
 
     expect(batchSizes(transport)).toEqual([20, 5]);
     expect(warning.mock.calls.map((call) => String(call[0]))).toEqual([
-      "[web-analytics-sdk] the collector answered 500, so a batch of 20 events was dropped.",
+      "[web-analytics-sdk] the collector answered 400, so a batch of 20 events was dropped.",
     ]);
   });
 });

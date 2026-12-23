@@ -1,6 +1,6 @@
 # web-analytics-sdk (browser)
 
-Sends product events from the browser to your own collector. It queues events and sends them in batches; retries and automatic events come in later versions.
+Sends product events from the browser to your own collector. It queues events, sends them in batches and retries when the collector is struggling; saving unsent events and automatic events come in later versions.
 
 ```ts
 import { flush, identify, init, reset, track } from "web-analytics-sdk";
@@ -64,12 +64,28 @@ A `debug` that isn't `true` or `false`, or an `appVersion` outside 1 to 64 chara
 `track()` doesn't send straight away. It checks and builds the event, then queues it:
 
 - **As soon as 20 events are waiting**, they're sent together. Fewer are sent **5 seconds after the first of them** was tracked. Nothing runs while the queue is empty.
-- **One batch at a time, in order.** A batch waits until the one before it has been sent or has failed.
+- **One batch at a time, from the front.** Events stay queued until the collector has handled them, so a batch waits until the one before it is done.
 - **Each request stays within the collector's limits**: 100 events and 500 KB (512,000 bytes of body in UTF-8). A bigger batch is split; 20 events of 32 KB go as 15 and 5.
 - **Each event keeps what it had when you tracked it**: user, traits, session and `timestamp`. The batch's `sent_at` is set when it's sent.
-- **`flush()`** sends everything queued now. Its promise resolves once those events, and any batch already being sent, are sent or dropped. It never rejects, and makes no request when nothing is queued.
+- **`flush()`** sends everything queued now. Its promise resolves once every one of those events has been tried once; it doesn't wait for retries. It never rejects, and makes no request when nothing is queued.
+- **At most 1,000 events are kept.** Past that, the oldest is dropped, with one warning, and the next batches report how many in `events_dropped` until one gets a 200.
 
-There are no retries yet, and nothing is saved: events still queued when the page closes are lost. Both come in a later version.
+Nothing is saved yet: events still queued when the page closes are lost. That comes in a later version.
+
+## When the collector is struggling
+
+What happens depends on the answer, following the status table in [`schema/README.md`](../../schema/README.md#sending-a-batch):
+
+| Answer | What the SDK does |
+| --- | --- |
+| 200 | Removes the batch. In debug mode, logs each rejected event. |
+| 400, or any status not listed here | Drops the batch: resending can't fix it. |
+| 401 | Stops sending until the next page load, and keeps the events. |
+| 413 | Splits the batch in half and sends each half. A single event that gets a 413 is dropped. |
+| 429 | Sends it again after `Retry-After` seconds, or with the backoff below if there's none. |
+| 5xx, a network error, or no answer within 10 seconds | Sends it again after 1, 2, 4, 8 and 16 seconds, plus up to a second of jitter. If it still fails, it stops sending until the next page load and keeps the events. |
+
+Resending is safe: an event keeps its `event_id`, and the collector stores each one once. Each kind of problem warns once per client, e.g. `the collector answered 500, so the batch will be sent again.`, so a collector that's down doesn't flood the console.
 
 ## Rules for events
 
@@ -81,7 +97,7 @@ There are no retries yet, and nothing is saved: events still queued when the pag
 - **Half an emoji becomes `�`.** Cutting a string to a length (`note.slice(0, 1024)`) can split an emoji, and the collector would reject the whole batch over it. In any string you pass (a property, the user ID, the role, a target, `appVersion`), half an emoji is replaced with `�`; whole emoji are left alone.
 - **`track()` never throws.** Analytics must not break the app. It returns nothing; to wait until the event has been sent, `await flush()`.
 - **A config that can't work doesn't throw either.** See [Configuration](#configuration).
-- **Failed sends warn in the console.** If the collector answers anything but 200, or can't be reached, the batch is dropped (retries come later), the next batch is still sent, and the SDK logs a warning such as `the collector answered 500, so a batch of 20 events was dropped.` Each status, and network errors, warn once per client, so a collector that's down doesn't flood the console.
+- **Failed sends warn in the console**, once per kind of problem per client. See [When the collector is struggling](#when-the-collector-is-struggling).
 
 ## Debugging
 

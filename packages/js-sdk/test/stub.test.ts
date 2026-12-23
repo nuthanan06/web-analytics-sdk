@@ -3,9 +3,10 @@
 // Needs uv (https://docs.astral.sh/uv/), which installs the stub's Python and dependencies itself.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { jsonBytes } from "../src/bytes.js";
 import { buildEvent } from "../src/event.js";
 import { MAX_EVENT_BYTES } from "../src/prepare.js";
@@ -22,7 +23,9 @@ import {
   type AnalyticsEvent,
   type Batch,
   type BatchResponse,
+  type Client,
   type Transport,
+  type TransportResponse,
 } from "../src/index.js";
 
 const stubDir = fileURLToPath(new URL("../../../stub-collector", import.meta.url));
@@ -197,6 +200,187 @@ describe("against the stub collector", () => {
     expect(event?.received_at).toEqual(expect.any(String));
   });
 });
+
+describe("against the stub collector in fault mode", () => {
+  // Timers are fake so the test can skip the backoff, but the stub answers in real time: each test
+  // waits for real answers before it moves the clock on. Requests go over node:http, because
+  // Node's built-in fetch stalls for seconds while setTimeout is faked.
+  const realSetTimeout = globalThis.setTimeout;
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    await fetch(`${endpoint}/debug/fault`, { method: "DELETE" });
+  });
+
+  async function setFault(fault: { status: number; times?: number; retry_after?: number }) {
+    await fetch(`${endpoint}/debug/fault`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fault),
+    });
+  }
+
+  /** A client that records every answer it gets from the stub, with fake timers on. */
+  function setup(transport?: (answers: TransportResponse[]) => Transport) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const answers: TransportResponse[] = [];
+    const fetching = fetchTransport(nodeFetch);
+    const recording: Transport = transport?.(answers) ?? {
+      async send(request) {
+        const response = await fetching.send(request);
+        answers.push(response);
+        return response;
+      },
+    };
+    const client = createClient({ endpoint, writeKey: "wk_test", transport: recording });
+    const statuses = () => answers.map((answer) => answer.status);
+    /** Wait, in real time, until the stub has answered `count` requests in all. */
+    async function answered(count: number): Promise<void> {
+      for (let waited = 0; answers.length < count; waited += 10) {
+        if (waited > 5000) throw new Error(`only ${String(answers.length)} answers came back`);
+        await new Promise((resolve) => realSetTimeout(resolve, 10));
+      }
+    }
+    return { client, answers, statuses, answered, warning };
+  }
+
+  /** How many times the stub stored each event of a run, by its `n`. */
+  async function storedTimes(run: string, count: number): Promise<number[]> {
+    const response = await nodeFetch(`${endpoint}/debug/events`);
+    const { events } = (await response.json()) as { events: StoredEvent[] };
+    const stored = events.filter((event) => event.properties.run === run);
+    return Array.from(
+      { length: count },
+      (_, n) => stored.filter((event) => event.properties.n === n).length,
+    );
+  }
+
+  it("rides out an outage of two 500s and delivers each event once", async () => {
+    await setFault({ status: 500, times: 2 });
+    const { client, statuses, answered } = setup();
+    const run = trackNotes(client, 3);
+
+    await client.flush();
+    await answered(1);
+    await vi.advanceTimersByTimeAsync(2000); // first retry: 1 s plus jitter
+    await answered(2);
+    await vi.advanceTimersByTimeAsync(3000); // second retry: 2 s plus jitter
+    await answered(3);
+
+    expect(statuses()).toEqual([500, 500, 200]);
+    expect(await storedTimes(run, 3)).toEqual([1, 1, 1]);
+  });
+
+  it("waits as long as Retry-After says after a 429", async () => {
+    await setFault({ status: 429, times: 1, retry_after: 3 });
+    const { client, statuses, answered } = setup();
+    const run = trackNotes(client, 1);
+
+    await client.flush();
+    await answered(1);
+    await vi.advanceTimersByTimeAsync(2999);
+    await new Promise((resolve) => realSetTimeout(resolve, 100));
+    expect(statuses()).toEqual([429]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await answered(2);
+    expect(statuses()).toEqual([429, 200]);
+    expect(await storedTimes(run, 1)).toEqual([1]);
+  });
+
+  it("splits a batch after a 413", async () => {
+    await setFault({ status: 413, times: 1 });
+    const { client, statuses, answered } = setup();
+    const run = trackNotes(client, 6);
+
+    await client.flush();
+    await answered(3);
+
+    expect(statuses()).toEqual([413, 200, 200]);
+    expect(await storedTimes(run, 6)).toEqual([1, 1, 1, 1, 1, 1]);
+  });
+
+  it("stops sending after a 401 and keeps the events", async () => {
+    await setFault({ status: 401 });
+    const { client, statuses, answered, warning } = setup();
+    trackNotes(client, 2);
+
+    await client.flush();
+    await answered(1);
+    trackNotes(client, 2);
+    await client.flush();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await new Promise((resolve) => realSetTimeout(resolve, 100));
+
+    expect(statuses()).toEqual([401]);
+    expect(warning).toHaveBeenCalledOnce();
+  });
+
+  it("sends events again when the reply was lost after they were stored, and they're stored once", async () => {
+    const { client, answers, answered } = setup((answers) => {
+      const fetching = fetchTransport(nodeFetch);
+      return {
+        async send(request) {
+          const response = await fetching.send(request);
+          answers.push(response);
+          // The stub stored the events, but the first reply never reaches the SDK.
+          if (answers.length === 1) throw new TypeError("connection reset");
+          return response;
+        },
+      };
+    });
+    const run = trackNotes(client, 2);
+
+    await client.flush();
+    await answered(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    await answered(2);
+
+    expect(answers.map((answer) => answer.body)).toEqual([
+      { accepted: 2, duplicates: 0, rejected: [] },
+      { accepted: 0, duplicates: 2, rejected: [] },
+    ]);
+    expect(await storedTimes(run, 2)).toEqual([1, 1]);
+  });
+});
+
+/** Track `count` note_saved events, tagged with a new run ID so the test can find them. */
+function trackNotes(client: Client, count: number): string {
+  const run = crypto.randomUUID();
+  for (let n = 0; n < count; n++) client.track("note_saved", { run, n });
+  return run;
+}
+
+/** Enough of fetch for fetchTransport, over node:http, whose timers fake timers leave alone. */
+const nodeFetch: typeof fetch = (input, init) =>
+  new Promise((resolve, reject) => {
+    const outgoing = httpRequest(
+      typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      {
+        method: init?.method ?? "GET",
+        headers: init?.headers as Record<string, string>,
+        agent: false,
+      },
+      (incoming) => {
+        const chunks: Buffer[] = [];
+        incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+        incoming.on("end", () => {
+          const headers = new Headers();
+          for (const [name, value] of Object.entries(incoming.headers)) {
+            if (typeof value === "string") headers.set(name, value);
+          }
+          resolve(
+            new Response(Buffer.concat(chunks), { status: incoming.statusCode ?? 500, headers }),
+          );
+        });
+      },
+    );
+    outgoing.on("error", reject);
+    init?.signal?.addEventListener("abort", () => outgoing.destroy(init.signal?.reason as Error));
+    outgoing.end(init?.body as string | undefined);
+  });
 
 type StoredEvent = AnalyticsEvent & { received_at?: string };
 
