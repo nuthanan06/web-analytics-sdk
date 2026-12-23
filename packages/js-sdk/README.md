@@ -58,7 +58,19 @@ With `autocapture` on, the SDK sends some events without any code in the app. It
 
 Calling `init()` again (React Strict Mode runs effects twice) stops the old client's automatic events before starting the new one's. `client.stopAutocapture()` stops them on any client.
 
-The events themselves arrive in the next versions.
+### `page_viewed`
+
+One per navigation:
+
+| Property | Value |
+| --- | --- |
+| `navigation_type` | `"first_load"` for the page load, `"client_route"` for a route change in a single-page app |
+| `referrer_page` | The previous path in the app, or `null` on the first load. `null` too if it holds an email (`%40` counts as `@`) |
+| `load_ms` | The page load's duration from navigation timing, on the first load only; otherwise `null` |
+
+- **The first load** is sent once the page has loaded, so `load_ms` is known. If the route changes before then, it's sent right away, with the page that loaded, before the route's own event; its `load_ms` is then `null`.
+- **Route changes** are found by wrapping `history.pushState` and `history.replaceState` and listening to `popstate`, which covers Next.js, React Router and other routers. Only a change of pathname counts: a new query string or hash doesn't. The wrappers return exactly what the browser returns.
+- **One first load per page load**, even when `init()` runs twice.
 
 ## Identity, targets and sessions
 
