@@ -2,7 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/node_modules/", "**/generated/", "**/dist/", "**/.venv/"] },
+  { ignores: ["**/node_modules/", "**/generated/", "**/dist/", "**/.venv/", "**/.next/"] },
   js.configs.recommended,
   {
     files: ["packages/js-sdk/**/*.ts"],

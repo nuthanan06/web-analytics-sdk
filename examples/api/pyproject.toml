@@ -1,0 +1,20 @@
+[project]
+name = "example-api"
+version = "0.0.0"
+description = "Example FastAPI backend that sends server events with web-analytics-sdk."
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.115", "uvicorn>=0.32", "web-analytics-sdk"]
+classifiers = ["Private :: Do Not Upload"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+web-analytics-sdk = { path = "../../packages/py-sdk", editable = true }
+
+[dependency-groups]
+dev = ["ruff>=0.8", "mypy>=1.13"]
+
+[tool.mypy]
+strict = true
+files = ["example_api"]

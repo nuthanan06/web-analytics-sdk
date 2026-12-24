@@ -11,6 +11,7 @@ The repo is being built in small steps. Step 0 was the contract and a stub colle
 | `schema/` | The single source of truth: the event, the collector contract and their documentation |
 | `packages/js-sdk/` | Browser SDK (TypeScript) |
 | `packages/py-sdk/` | Server SDK (Python) |
+| `examples/` | A Next.js app and FastAPI backend using both SDKs, sending to the stub |
 | `stub-collector/` | A FastAPI app that follows the collector contract, for testing the SDKs. Never deploy it |
 | `scripts/generate.mjs` | Generates every package's types from `schema/` |
 
