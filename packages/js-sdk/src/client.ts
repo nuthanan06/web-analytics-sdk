@@ -3,6 +3,8 @@ import { checkConfig } from "./config.js";
 import type { EventState, Target } from "./event.js";
 import type { Batch, Rejection } from "./generated/collector.js";
 import type { Properties, Traits } from "./generated/event.js";
+import { AUTOCAPTURE_PLUGINS } from "./autocapture.js";
+import { startPlugins, type Plugin } from "./plugins.js";
 import { createSessions } from "./session.js";
 import { createQueueStore } from "./storage.js";
 import { prepareEvent } from "./prepare.js";
@@ -21,6 +23,11 @@ export interface ClientConfig {
   debug?: boolean;
   /** The app's version, sent as context.app_version. 1 to 64 characters. */
   appVersion?: string;
+  /**
+   * Send automatic events, like page views. On by default for `init()`, off for
+   * `createClient()`. Only runs in a browser.
+   */
+  autocapture?: boolean | undefined;
 }
 
 export interface TrackOptions {
@@ -49,6 +56,8 @@ export interface Client {
    * session. Events tracked before keep the user they had.
    */
   reset(): void;
+  /** Stop automatic events. `init()` calls it on the client it replaces. Tracked events still send. */
+  stopAutocapture(): void;
 }
 
 /**
@@ -60,6 +69,7 @@ export const noopClient: Client = Object.freeze({
   track: () => undefined,
   flush: () => Promise.resolve(),
   reset: () => undefined,
+  stopAutocapture: () => undefined,
 });
 
 /**
@@ -67,6 +77,11 @@ export const noopClient: Client = Object.freeze({
  * and returns `noopClient`, so the app runs normally without a collector.
  */
 export function createClient(config: ClientConfig): Client {
+  return createClientWith(config, AUTOCAPTURE_PLUGINS);
+}
+
+/** createClient(), with the plugins `autocapture: true` starts. Tests pass their own. */
+export function createClientWith(config: ClientConfig, plugins: readonly Plugin[]): Client {
   const checked = checkConfig(config);
   if (!checked) return noopClient;
 
@@ -114,7 +129,7 @@ export function createClient(config: ClientConfig): Client {
     queue.sendBeforeClose();
   });
 
-  return {
+  const client: Client = {
     identify(userId, traits) {
       if (!isStringOfLength(userId, 1, 128)) {
         warn("identify() needs a user ID of 1 to 128 characters, so it was ignored.");
@@ -157,7 +172,23 @@ export function createClient(config: ClientConfig): Client {
     },
 
     flush: () => queue.flush(),
+
+    stopAutocapture: () => {
+      stopPlugins();
+    },
   };
+
+  const stopPlugins = checked.autocapture
+    ? startPlugins(plugins, {
+        track: (name, properties, options) => {
+          client.track(name, properties, options);
+        },
+        warn: (message) => {
+          warnOnce(`plugin:${message}`, message);
+        },
+      })
+    : () => undefined;
+  return client;
 }
 
 /**

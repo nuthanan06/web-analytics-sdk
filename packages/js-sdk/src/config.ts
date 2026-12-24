@@ -13,6 +13,7 @@ export interface CheckedConfig {
   transport: Transport | undefined;
   debug: boolean;
   appVersion: string | undefined;
+  autocapture: boolean;
 }
 
 const ENDPOINT_HINT =
@@ -29,7 +30,10 @@ export function checkConfig(config: unknown): CheckedConfig | undefined {
     warnOncePerPage("init() needs { endpoint, writeKey }, so analytics is turned off.");
     return undefined;
   }
-  const { endpoint, writeKey, transport, debug, appVersion } = config as Record<string, unknown>;
+  const { endpoint, writeKey, transport, debug, appVersion, autocapture } = config as Record<
+    string,
+    unknown
+  >;
 
   const batchUrl = toBatchUrl(endpoint);
   const problems = [
@@ -48,6 +52,7 @@ export function checkConfig(config: unknown): CheckedConfig | undefined {
     transport: transport as Transport | undefined,
     debug: checkedDebug(debug),
     appVersion: checkedAppVersion(appVersion),
+    autocapture: checkedAutocapture(autocapture),
   };
 }
 
@@ -107,6 +112,12 @@ function hasSend(transport: unknown): boolean {
 function checkedDebug(debug: unknown): boolean {
   if (debug === undefined || typeof debug === "boolean") return debug ?? false;
   warn("debug must be true or false, so it's off.");
+  return false;
+}
+
+function checkedAutocapture(autocapture: unknown): boolean {
+  if (autocapture === undefined || typeof autocapture === "boolean") return autocapture ?? false;
+  warn("autocapture must be true or false, so it's off.");
   return false;
 }
 
