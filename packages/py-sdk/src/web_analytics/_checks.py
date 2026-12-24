@@ -70,7 +70,9 @@ def _show(value: object) -> str:
     """A name or key for a warning: short, and never an email."""
     if not isinstance(value, str):
         return f"of type {type(value).__name__}"
-    if contains_email(value):
+    # Only the start is shown, so only the start is searched: the email pattern is slow on long
+    # text. The extra room means an email across the 70 mark is still found.
+    if contains_email(value[:300]):
         return "(which contains an email)"
     return repr(value[:70])
 
