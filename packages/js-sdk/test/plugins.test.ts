@@ -146,6 +146,17 @@ describe("plugins on the default client", () => {
     expect(state.starts).toBe(1);
   });
 
+  it("start with init({ autocapture: undefined }), as when a setting is missing", async () => {
+    const { plugin, state } = spyPlugin();
+    started.plugins = [plugin];
+    const sdk = await freshSdk();
+    const settings: { autocapture?: boolean } = {};
+
+    sdk.init({ ...config, transport: memoryTransport(), autocapture: settings.autocapture });
+
+    expect(state.starts).toBe(1);
+  });
+
   it("stay off with init({ autocapture: false })", async () => {
     const { plugin, state } = spyPlugin();
     started.plugins = [plugin];
