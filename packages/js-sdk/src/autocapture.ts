@@ -1,6 +1,7 @@
 // The plugins that `autocapture: true` turns on. Later steps add to this list.
 
+import { fetchRequests } from "./fetch-requests.js";
 import { pageViews } from "./page-views.js";
 import type { Plugin } from "./plugins.js";
 
-export const AUTOCAPTURE_PLUGINS: readonly Plugin[] = [pageViews];
+export const AUTOCAPTURE_PLUGINS: readonly Plugin[] = [pageViews, fetchRequests];

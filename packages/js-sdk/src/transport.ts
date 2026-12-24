@@ -31,6 +31,12 @@ export interface Transport {
   send(request: TransportRequest): Promise<TransportResponse>;
 }
 
+/**
+ * The options of every request the SDK sends itself, so the fetch plugin can leave them out:
+ * reporting its own failed sends would send more events about them.
+ */
+export const sdkRequests = new WeakSet<RequestInit>();
+
 /** fetchTransport gives up on a request after this long, so a hung connection can be retried. */
 export const TIMEOUT_MS = 10_000;
 
@@ -45,13 +51,15 @@ export function fetchTransport(fetchImpl?: typeof fetch): Transport {
         controller.abort(new Error(`no answer within ${String(TIMEOUT_MS / 1000)} seconds`));
       }, TIMEOUT_MS);
       try {
-        const response = await doFetch(url, {
+        const init: RequestInit = {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Write-Key": writeKey },
           body: JSON.stringify(batch),
           signal: controller.signal,
           ...(keepalive ? { keepalive: true } : {}),
-        });
+        };
+        sdkRequests.add(init);
+        const response = await doFetch(url, init);
         const body = parseJson(await response.text());
         const retryAfter = parseRetryAfter(response.headers.get("Retry-After"));
         return retryAfter === undefined
