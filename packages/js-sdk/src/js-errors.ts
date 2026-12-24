@@ -45,18 +45,25 @@ export const jsErrors: Plugin = (context) => {
 
 /** A message for whatever was thrown or rejected with. Never "[object Object]". */
 function describe(thrown: unknown): string {
-  if (thrown instanceof Error) return thrown.message || thrown.name;
   if (typeof thrown === "string") return thrown;
-  if (typeof thrown === "object" && thrown !== null) {
-    const { message } = thrown as { message?: unknown };
-    if (typeof message === "string") return message;
+  try {
+    if (typeof thrown === "object" && thrown !== null) {
+      // Anything can be assigned to an Error's message, so check it's a string.
+      const { message, name } = thrown as { message?: unknown; name?: unknown };
+      if (typeof message === "string" && message) return message;
+      if (thrown instanceof Error && typeof name === "string" && name) return name;
+    }
+  } catch {
+    // A getter or Proxy that throws: describe it like any other value.
   }
   return `a non-error value was thrown (${thrown === null ? "null" : typeof thrown})`;
 }
 
 /** Up to 1,024 characters, with any email replaced so it's never sent. */
 function cleanMessage(message: string): string {
-  return redactEmails(message).slice(0, MAX_MESSAGE_LENGTH);
+  // Cut before searching: the email pattern gets slow on long text and runs on the main thread.
+  // The extra room means an email across the 1,024 mark is still whole when it's replaced.
+  return redactEmails(message.slice(0, 4 * MAX_MESSAGE_LENGTH)).slice(0, MAX_MESSAGE_LENGTH);
 }
 
 /** The script's path, without host, query string or fragment; null if there's none or it holds an email. */
