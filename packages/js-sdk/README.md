@@ -97,6 +97,17 @@ For uncaught errors and unhandled promise rejections:
 
 Each distinct error (same message, source and line) is sent once per page load, and at most 20 per page load, so an error thrown in a loop can't flood the queue. The SDK only listens: the browser still logs the error and the app's own handlers still run.
 
+### `rage_click`
+
+Three or more clicks within a second on something clickable (a button, link, form control, label, `summary` or element with `data-analytics`), or four or more on anything else, since three clicks there usually just select a paragraph. It's usually something that looks clickable but doesn't respond. It's sent once the burst is over: a second after its last click, or as soon as the page is hidden. Clicks on a label count as clicks on its control.
+
+| Property | Value |
+| --- | --- |
+| `click_count` | How many clicks the burst had |
+| `element` | The tag plus `data-analytics` if set, otherwise the id: `button[data-analytics="export_csv"]`, `button#save`, or just `div`. Never the element's text |
+
+A click inside a button or link counts for that button or link. Text inputs, text areas and editable text are ignored, since clicking several times there is normal. Add `data-analytics="..."` to an element to give it a stable name in these events.
+
 ## Identity, targets and sessions
 
 - **`identify(userId, traits)`** puts the user ID on every later event, and the traits in `context.traits`. The only allowed trait is `role`; others are dropped. An email, an empty ID or one over 128 characters is ignored with a warning. Identifying the same user again without traits keeps their traits.
