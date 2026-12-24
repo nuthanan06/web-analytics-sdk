@@ -68,6 +68,7 @@ describe("js_error", () => {
     rejectUnhandled({ message: "an object with a message" });
     rejectUnhandled({ code: 7 });
     rejectUnhandled(null);
+    rejectUnhandled(Object.assign(new RangeError(), { message: { code: 7 } }));
 
     expect((await errors()).map((event) => event.properties)).toEqual([
       { message: "request failed", source: null, line: null },
@@ -75,6 +76,25 @@ describe("js_error", () => {
       { message: "an object with a message", source: null, line: null },
       { message: "a non-error value was thrown (object)", source: null, line: null },
       { message: "a non-error value was thrown (null)", source: null, line: null },
+      { message: "RangeError", source: null, line: null },
+    ]);
+  });
+
+  it("is sent, not the SDK's own crash, for a value that throws when it's read", async () => {
+    const { errors } = await load();
+    const hostile = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error("no access");
+        },
+      },
+    );
+
+    rejectUnhandled(hostile);
+
+    expect((await errors()).map((event) => event.properties.message)).toEqual([
+      "a non-error value was thrown (object)",
     ]);
   });
 
@@ -82,6 +102,22 @@ describe("js_error", () => {
     const { errors } = await load();
     throwUncaught({ message: "e".repeat(5000) });
     expect((await errors())[0]?.properties.message).toHaveLength(1024);
+  });
+
+  // The email search used to run on the whole message first: 100,000 characters froze the page
+  // for about 9 seconds.
+  it("handles a very long unbroken message quickly", { timeout: 1000 }, async () => {
+    const { errors } = await load();
+    throwUncaught({ message: "A".repeat(100_000) });
+    expect((await errors())[0]?.properties.message).toBe("A".repeat(1024));
+  });
+
+  it("replaces an email that crosses the 1,024 mark, so no part of it is sent", async () => {
+    const { errors } = await load();
+    throwUncaught({ message: `${"e".repeat(1010)} ada.lovelace@example.com ${"e".repeat(5000)}` });
+    expect((await errors())[0]?.properties.message).toBe(
+      `${"e".repeat(1010)} [email] ${"e".repeat(5)}`,
+    );
   });
 
   it("never sends an email in the message, and keeps the rest of it", async () => {
