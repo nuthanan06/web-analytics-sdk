@@ -85,6 +85,59 @@ describe("api_request_failed", () => {
     expect(await events()).toEqual([]);
   });
 
+  describe("when the app aborts with a reason, which fetch rejects with", () => {
+    /** A fetch that never answers and rejects with the signal's reason, as a browser's does. */
+    const waitsForAbort = (input: unknown, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        signal?.addEventListener("abort", () => {
+          // The reason can be anything, a string included; a browser rejects with it as it is.
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+          reject(signal.reason);
+        });
+      });
+
+    it.each([
+      ["a string", "unmounted"],
+      ["an Error", new Error("cancelled")],
+    ])("isn't sent for %s", async (_, reason) => {
+      const { events } = await page(waitsForAbort);
+      const controller = new AbortController();
+
+      const request = fetch("/api/search", { signal: controller.signal });
+      controller.abort(reason);
+
+      await expect(request).rejects.toBe(reason);
+      expect(await events()).toEqual([]);
+    });
+
+    it("isn't sent when the signal is on a Request", async () => {
+      const { events } = await page(waitsForAbort);
+      const controller = new AbortController();
+
+      const request = fetch(
+        new Request("https://app.test/api/search", { signal: controller.signal }),
+      );
+      controller.abort("unmounted");
+
+      await expect(request).rejects.toBe("unmounted");
+      expect(await events()).toEqual([]);
+    });
+
+    it("is sent for a timeout, which is a real failure", async () => {
+      const { events } = await page(waitsForAbort);
+      const controller = new AbortController();
+
+      const request = fetch("/api/reports", { signal: controller.signal });
+      controller.abort(new DOMException("The operation timed out.", "TimeoutError"));
+
+      await expect(request).rejects.toThrow("timed out");
+      expect((await events()).map((event) => event.properties)).toEqual([
+        { endpoint: "/api/reports", method: "GET", status_code: null, duration_ms: 0 },
+      ]);
+    });
+  });
+
   it("isn't sent for a successful, fast request", async () => {
     const { events } = await page(answers(200));
     await fetch("/api/delegates");
