@@ -363,7 +363,7 @@ class TestNeverBreaksTheApp:
         with caplog.at_level(logging.WARNING, logger="web_analytics"):
             stop = instrument_engine("sqlite://", sent.analytics)
         stop()
-        assert "needs a SQLAlchemy Engine, not str" in caplog.text
+        assert "needs a SQLAlchemy Engine or AsyncEngine, not str" in caplog.text
 
     @pytest.mark.parametrize("slow_ms", [-1, float("nan"), "200", True])
     def test_an_unusable_slow_ms_warns_and_uses_200(

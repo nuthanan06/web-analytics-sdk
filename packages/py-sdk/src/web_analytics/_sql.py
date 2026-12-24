@@ -158,8 +158,15 @@ _LIBRARIES = ("sqlalchemy", "web_analytics", "greenlet", "asyncio", "threading",
 
 
 def caller() -> str | None:
-    """path/to/file.py:42 for the first frame outside SQLAlchemy and this SDK, or None."""
-    found = _first_app_frame(sys._getframe(1))
+    """path/to/file.py:42 for the first frame outside SQLAlchemy and this SDK, or None. For an
+    AsyncEngine, the query runs in a greenlet, so the waiting async code's frames are searched too."""
+    frame: FrameType | None = sys._getframe(1)
+    found = _first_app_frame(frame)
+    if found is None and "greenlet" in sys.modules:
+        greenlet = sys.modules["greenlet"]
+        current = greenlet.getcurrent()
+        parent = getattr(current, "parent", None)
+        found = _first_app_frame(getattr(parent, "gr_frame", None))
     if found is None:
         return None
     return f"{_short_path(found.f_code.co_filename)}:{found.f_lineno}"[:MAX_STATEMENT_CHARS]

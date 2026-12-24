@@ -1,6 +1,6 @@
 [project]
 name = "web-analytics-sdk"
-version = "0.2.0"
+version = "0.3.0"
 description = "Server SDK: send outcomes only your backend knows to your own analytics collector."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -20,7 +20,8 @@ dev = [
     "mypy>=1.13",
     "jsonschema>=4.23",
     "types-jsonschema>=4.23",
-    "sqlalchemy>=2.0",
+    "sqlalchemy[asyncio]>=2.0",
+    "aiosqlite>=0.20",
 ]
 
 [build-system]
