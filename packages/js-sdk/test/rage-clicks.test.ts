@@ -17,6 +17,8 @@ beforeEach(() => {
     <div id="card"><p>Some text</p></div>
     <input id="name" type="text" />
     <input id="agree" type="checkbox" />
+    <label id="terms-label" for="terms">I agree</label><input id="terms" type="checkbox" />
+    <label id="off-label">Off <input id="off" type="checkbox" disabled /></label>
     <textarea id="notes"></textarea>
   `;
   clock = 0;
@@ -38,6 +40,7 @@ async function load() {
   clients.push(client);
   return {
     client,
+    transport,
     rageClicks: async (): Promise<AnalyticsEvent[]> => {
       vi.advanceTimersByTime(5000); // let any burst end
       await client.flush();
@@ -119,6 +122,55 @@ describe("rage_click", () => {
     click("#notes", 5);
     click("#agree", 3);
     expect((await rageClicks()).map((event) => event.properties.element)).toEqual(["input#agree"]);
+  });
+
+  it("isn't sent for 3 clicks on text, which select a paragraph", async () => {
+    const { rageClicks } = await load();
+    click("#card p", 3);
+    expect(await rageClicks()).toEqual([]);
+  });
+
+  it("is sent for 4 clicks on text", async () => {
+    const { rageClicks } = await load();
+    click("#card p", 4);
+    expect((await rageClicks()).map((event) => event.properties)).toEqual([
+      { click_count: 4, element: "p" },
+    ]);
+  });
+
+  it("counts clicks on a label as clicks on its control", async () => {
+    const { rageClicks } = await load();
+    click("#terms-label", 5);
+    expect((await rageClicks()).map((event) => event.properties)).toEqual([
+      { click_count: 5, element: "input#terms" },
+    ]);
+  });
+
+  it("counts clicks on the label of a disabled control, which gets none", async () => {
+    const { rageClicks } = await load();
+    click("#off-label", 3);
+    expect((await rageClicks()).map((event) => event.properties.element)).toEqual([
+      "label#off-label",
+    ]);
+  });
+
+  it.each([
+    ["pagehide", () => window.dispatchEvent(new Event("pagehide"))],
+    [
+      "the page being hidden",
+      () => {
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      },
+    ],
+  ])("is sent right away on %s, with what the client sends before close", async (_, hide) => {
+    const { transport } = await load();
+    click("#save", 5);
+
+    hide();
+    await Promise.resolve();
+
+    expect(transport.events.filter((event) => event.name === "rage_click")).toHaveLength(1);
   });
 
   it("still counts clicks the app stops from bubbling", async () => {

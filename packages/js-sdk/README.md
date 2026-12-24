@@ -99,7 +99,7 @@ Each distinct error (same message, source and line) is sent once per page load, 
 
 ### `rage_click`
 
-Three or more clicks on one element within a second: usually something that looks clickable but doesn't respond. It's sent once the burst is over (a second after its last click).
+Three or more clicks within a second on something clickable (a button, link, form control, label, `summary` or element with `data-analytics`), or four or more on anything else, since three clicks there usually just select a paragraph. It's usually something that looks clickable but doesn't respond. It's sent once the burst is over: a second after its last click, or as soon as the page is hidden. Clicks on a label count as clicks on its control.
 
 | Property | Value |
 | --- | --- |
