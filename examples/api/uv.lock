@@ -609,7 +609,7 @@ wheels = [
 
 [[package]]
 name = "web-analytics-sdk"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "../../packages/py-sdk" }
 dependencies = [
     { name = "typing-extensions" },
@@ -624,10 +624,11 @@ provides-extras = ["sqlalchemy"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "aiosqlite", specifier = ">=0.20" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "mypy", specifier = ">=1.13" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.8" },
-    { name = "sqlalchemy", specifier = ">=2.0" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
     { name = "types-jsonschema", specifier = ">=4.23" },
 ]
