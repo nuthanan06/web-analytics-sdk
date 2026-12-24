@@ -5,7 +5,7 @@ Server SDK for outcomes only the backend knows, like an email failing in a worke
 ## Install
 
 ```sh
-uv add "web-analytics-sdk @ git+https://github.com/nuthanan06/web-analytics-sdk@py-v0.2.0#subdirectory=packages/py-sdk"
+uv add "web-analytics-sdk @ git+https://github.com/nuthanan06/web-analytics-sdk@py-v0.3.0#subdirectory=packages/py-sdk"
 ```
 
 Python 3.11 and up. Its one dependency is `typing_extensions`.
@@ -105,6 +105,63 @@ def send_reminder(delegate_id: str) -> None:
 ```
 
 On macOS, a forked child that looks up the system proxy settings crashes (a known Python-on-macOS limit, also seen with gunicorn). Set `no_proxy=*`, or `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`, when running forking servers locally.
+
+## SQLAlchemy queries
+
+An optional add-on sends an event for each query that's slow or fails. It needs SQLAlchemy 2.x, from the `sqlalchemy` extra; `import web_analytics` never imports SQLAlchemy, so apps without it don't need it.
+
+```sh
+uv add "web-analytics-sdk[sqlalchemy] @ git+https://github.com/nuthanan06/web-analytics-sdk@py-v0.3.0#subdirectory=packages/py-sdk"
+```
+
+`instrument_engine(engine, analytics, slow_ms=200)` takes an `Engine` or an `AsyncEngine` and returns a function that stops it. With FastAPI:
+
+```python
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import create_async_engine
+from web_analytics import Analytics
+from web_analytics.sqlalchemy import instrument_engine
+
+analytics = Analytics()
+engine = create_async_engine("postgresql+asyncpg://...")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    stop = instrument_engine(engine, analytics, slow_ms=200)
+    yield
+    stop()
+    analytics.flush()
+
+
+app = FastAPI(lifespan=lifespan)
+```
+
+| Event | When |
+| --- | --- |
+| `db_query_slow` | A query succeeded but took more than `slow_ms` milliseconds |
+| `db_query_failed` | A query raised. It's never also sent as slow |
+
+| Property | Value |
+| --- | --- |
+| `statement` | The SQL, cleaned (below) and cut to 1,024 characters |
+| `statement_id` | A short hash of the cleaned SQL, the same everywhere, to group by |
+| `operation` | `select`, `insert`, `update`, `delete` or `other` |
+| `duration_ms` | How long the query ran, in whole milliseconds |
+| `row_count` | Slow only: the rows it changed, or `None` when the driver doesn't say (SQLite for a `SELECT`) |
+| `error_type` | Failed only: the exception's class name, like `IntegrityError` |
+| `caller` | The app code that ran it, as `app/routes/reports.py:42`, or `None` |
+| `suppressed` | How many reports of this statement were skipped since the last one |
+
+- **Never sent:** bound parameters, the database's error message, or literals in the SQL: any of them can hold user data. Comments are removed, string and number literals become `?`, whitespace collapses, and `IN (1, 2, 3)` or `IN (:id_1, :id_2)` becomes `IN (?)`. Placeholders (`$1`, `:name`, `%(name)s`) and names are kept. Only the first 16 KB of a statement is cleaned, so a huge one can't slow the query down.
+- **`duration_ms` is the time to run the query, not to fetch every row**: reading a large result afterwards isn't counted.
+- **Fast queries cost almost nothing:** a clock read before and after. Cleaning, hashing and finding the caller only happen for a query that's reported.
+- **At most once a minute per statement:** each `statement_id` is sent at most once a minute per event, with `suppressed` counting the ones skipped, so a slow query in a loop can't flood the queue. The last 1,000 statements are remembered.
+- **Never breaks a query:** the app always gets its own result or exception. A problem in the add-on is logged once to the `web_analytics` logger.
+- **Instrumenting twice** with the same `Analytics` doesn't send twice; the first call's `slow_ms` is kept, and the listeners go once every returned `stop` has been called.
+- `caller` is relative to the working directory, or starts after `site-packages/`; otherwise it's the file name alone, so a home directory is never sent.
 
 ## Testing
 

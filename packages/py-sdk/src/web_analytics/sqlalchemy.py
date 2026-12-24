@@ -44,29 +44,30 @@ def instrument_engine(
     engine: Any, analytics: Analytics, slow_ms: float = DEFAULT_SLOW_MS
 ) -> Callable[[], None]:
     """Send db_query_slow for queries on `engine` that succeed but take over `slow_ms` milliseconds,
-    and db_query_failed for queries that raise. Takes an Engine. Returns a function
+    and db_query_failed for queries that raise. Takes an Engine or an AsyncEngine. Returns a function
     that stops it. Never raises: a problem is logged once and the returned function does nothing.
 
     Instrumenting an engine again with the same `analytics` doesn't report twice, and keeps the first
     call's `slow_ms`; the listeners go once every returned function has been called."""
     try:
-        if not isinstance(engine, Engine):
+        sync_engine = getattr(engine, "sync_engine", engine)  # an AsyncEngine wraps an Engine
+        if not isinstance(sync_engine, Engine):
             _warn(
                 "sqlalchemy:engine",
-                f"instrument_engine() needs a SQLAlchemy Engine, not "
+                f"instrument_engine() needs a SQLAlchemy Engine or AsyncEngine, not "
                 f"{type(engine).__name__}, so queries aren't tracked.",
             )
             return _nothing
         threshold = _checked_slow_ms(slow_ms)
         with _lock:
-            instrumentations = _registry.setdefault(engine, [])
+            instrumentations = _registry.setdefault(sync_engine, [])
             found = next((i for i in instrumentations if i.analytics is analytics), None)
             if found is None:
                 found = _Instrumentation(analytics, threshold)
-                found.attach(engine)
+                found.attach(sync_engine)
                 instrumentations.append(found)
             found.users += 1
-        return _stopper(engine, found)
+        return _stopper(sync_engine, found)
     except Exception as error:
         _warn(
             f"sqlalchemy:unexpected:{type(error).__name__}",
