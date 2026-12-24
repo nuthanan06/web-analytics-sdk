@@ -18,7 +18,8 @@ analytics = Analytics()
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
-    analytics.flush()  # also runs at exit; here so a reload doesn't wait for it
+    # Exit handlers don't run on SIGTERM, which hosts send on every deploy, so send what's left here.
+    analytics.flush()
 
 
 app = FastAPI(lifespan=lifespan)
