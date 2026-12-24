@@ -62,7 +62,7 @@ def instrument_engine(
             instrumentations = _registry.setdefault(engine, [])
             found = next((i for i in instrumentations if i.analytics is analytics), None)
             if found is None:
-                found = _Instrumentation(analytics, threshold)
+                found = _Instrumentation(analytics, threshold, engine.dialect.name)
                 found.attach(engine)
                 instrumentations.append(found)
             found.users += 1
@@ -114,9 +114,12 @@ def _stopper(engine: Engine, instrumentation: _Instrumentation) -> Callable[[], 
 class _Instrumentation:
     """One set of listeners on one engine, sending to one Analytics."""
 
-    def __init__(self, analytics: Analytics, slow_ms: float) -> None:
+    def __init__(self, analytics: Analytics, slow_ms: float, dialect: str) -> None:
         self.analytics = analytics
         self.slow_ms = slow_ms
+        # How "..." is read in this database's SQL, or None if clean_sql() doesn't understand it
+        # (MySQL, SQL Server, ...): there the statement and its hash are never sent.
+        self.double_quoted_strings = _sql.DOUBLE_QUOTED_STRINGS.get(dialect)
         self.users = 0
         self.rate_limit = _sql.RateLimit()
         # Where a query's start time waits in the connection's info dict. A connection runs one
@@ -179,14 +182,19 @@ class _Instrumentation:
             self._failed(error)
 
     def _report(self, name: str, statement: str, duration_ms: float, extra: dict[str, PropertyValue]) -> None:
-        cleaned = _sql.clean_sql(statement)
+        understood = self.double_quoted_strings is not None
+        # In a database clean_sql() doesn't know, "..." counts as a string: the safer guess, and right
+        # for MySQL. Only the rate limit sees that cleaning.
+        double_quoted_strings = self.double_quoted_strings if understood else True
+        cleaned = _sql.clean_sql(statement, double_quoted_strings=bool(double_quoted_strings))
         statement_id = _sql.statement_id(cleaned)
         suppressed = self.rate_limit.allow(name, statement_id)
         if suppressed is None:
             return
         properties: dict[str, PropertyValue] = {
-            "statement": _sql.cut(cleaned),
-            "statement_id": statement_id,
+            # Elsewhere the cleaning can miss a literal, and a hash of one can be guessed (a known
+            # query and a short secret), so neither is sent; the rate limit still uses the hash.
+            **({"statement": _sql.cut(cleaned), "statement_id": statement_id} if understood else {}),
             "operation": _sql.operation(cleaned),
             "duration_ms": round(duration_ms),
             "caller": _sql.caller(),

@@ -206,6 +206,50 @@ def test_never_sends_parameters_literals_or_error_messages(engine: sa.Engine, se
     assert "SELECT ?" in statements
 
 
+def test_sqlite_runs_double_quoted_strings_but_they_re_never_sent(engine: sa.Engine, sent: Sent) -> None:
+    instrument_engine(engine, sent.analytics, slow_ms=0)
+    # SQLite has no column named "ada@example.com", so it compares with that string.
+    assert run(engine, 'SELECT name FROM users WHERE email = "ada@example.com"') == [("Ada",)]
+    [slow] = sent.events()
+    assert slow["properties"]["statement"] == "SELECT name FROM users WHERE email = ?"
+    assert "ada@example.com" not in json.dumps(slow)
+
+
+def test_other_databases_send_no_statement_or_statement_id(
+    engine: sa.Engine, sent: Sent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # MySQL's backslash escapes, # comments and "strings" aren't cleaned reliably.
+    monkeypatch.setattr(engine.dialect, "name", "mysql")
+    instrument_engine(engine, sent.analytics, slow_ms=0)
+    for _ in range(3):
+        run(engine, "SELECT name FROM users WHERE email = \"ada@example.com\" OR name = 'hunter2'")
+    with pytest.raises(sa.exc.OperationalError):
+        run(engine, "SELECT * FROM missing WHERE secret = 'hunter2'")
+
+    slow, failed = sent.events()  # still rate limited: the three selects send once
+    assert set(slow["properties"]) == {"operation", "duration_ms", "caller", "suppressed", "row_count"}
+    assert set(failed["properties"]) == {"operation", "duration_ms", "caller", "suppressed", "error_type"}
+    assert slow["properties"]["operation"] == failed["properties"]["operation"] == "select"
+    text = json.dumps([slow, failed])
+    assert "ada@example.com" not in text and "hunter2" not in text
+
+
+@pytest.mark.parametrize("driver", ["asyncpg", "psycopg", "psycopg2"])
+def test_postgres_drivers_sql_groups_whatever_the_list_length(driver: str) -> None:
+    """The SQL SQLAlchemy writes for each Postgres driver: placeholders renumbered by a longer IN list
+    and casts like $1::INTEGER still give one statement_id."""
+    from sqlalchemy.dialects import postgresql
+
+    dialect = getattr(postgresql, driver).dialect()
+    users = sa.table("users", sa.column("id", sa.Integer), sa.column("at", sa.DateTime(timezone=True)))
+    ids = set()
+    for n in (1, 2, 7):
+        query = sa.select(users).where(users.c.id.in_(range(n)), users.c.at.in_([None] * n), users.c.id > -1)
+        sql = str(query.compile(dialect=dialect, compile_kwargs={"render_postcompile": True}))
+        ids.add(_sql.statement_id(_sql.clean_sql(sql)))
+    assert len(ids) == 1
+
+
 class TestRateLimit:
     def test_reports_a_statement_once_a_minute_with_the_number_skipped(
         self, engine: sa.Engine, sent: Sent, monkeypatch: pytest.MonkeyPatch
