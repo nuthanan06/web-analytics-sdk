@@ -616,7 +616,11 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "typing-extensions", specifier = ">=4.13" }]
+requires-dist = [
+    { name = "sqlalchemy", marker = "extra == 'sqlalchemy'", specifier = ">=2.0" },
+    { name = "typing-extensions", specifier = ">=4.13" },
+]
+provides-extras = ["sqlalchemy"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -624,5 +628,6 @@ dev = [
     { name = "mypy", specifier = ">=1.13" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.8" },
+    { name = "sqlalchemy", specifier = ">=2.0" },
     { name = "types-jsonschema", specifier = ">=4.23" },
 ]

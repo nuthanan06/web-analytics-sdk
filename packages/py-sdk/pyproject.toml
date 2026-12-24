@@ -9,8 +9,19 @@ requires-python = ">=3.11"
 dependencies = ["typing_extensions>=4.13"]
 classifiers = ["Private :: Do Not Upload"]
 
+[project.optional-dependencies]
+# web_analytics.sqlalchemy: slow and failed query events. Importing web_analytics never needs it.
+sqlalchemy = ["sqlalchemy>=2.0"]
+
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13", "jsonschema>=4.23", "types-jsonschema>=4.23"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "jsonschema>=4.23",
+    "types-jsonschema>=4.23",
+    "sqlalchemy>=2.0",
+]
 
 [build-system]
 requires = ["hatchling>=1.27"]
