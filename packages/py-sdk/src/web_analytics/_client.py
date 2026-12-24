@@ -1,8 +1,11 @@
-"""Analytics: track() checks an event like the browser SDK does, then sends it right away."""
+"""Analytics: track() checks an event like the browser SDK does and queues it; a background thread
+sends it (see _queue.py)."""
 
 from __future__ import annotations
 
+import atexit
 import uuid
+import weakref
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import TypedDict
@@ -19,6 +22,7 @@ from ._checks import (
 from ._config import resolve_config
 from ._generated.collector_schema import Batch
 from ._generated.event_schema import AnalyticsEvent, Properties, PropertyValue
+from ._queue import EventQueue, SendResult
 from ._transport import Transport, TransportRequest, TransportResponse, UrllibTransport
 from ._version import __version__
 from ._warn import WarnOnce, logger
@@ -48,12 +52,23 @@ class Analytics:
         self._config = resolve_config(endpoint, write_key)
         self._transport: Transport = transport or UrllibTransport()
         self._warn_once = WarnOnce()
-        self._stopped = False
+        self._queue = EventQueue(self._send_batch, self._warn_once)
+        _live.add(self)
 
     @property
     def enabled(self) -> bool:
         """Whether events are being sent: the settings worked and the write key wasn't refused."""
-        return self._config is not None and not self._stopped
+        return self._config is not None and not self._queue.stopped
+
+    def flush(self, timeout: float = 10) -> bool:
+        """Send every event tracked so far, blocking up to `timeout` seconds. Returns whether all of
+        them were delivered. Runs by itself at exit; call it at the end of a forked job, which
+        exits without running exit handlers. Never raises."""
+        try:
+            return self._queue.flush(timeout) if self._config is not None else False
+        except Exception as error:
+            self._warn_once(f"unexpected:{type(error).__name__}", f"flush() failed ({type(error).__name__}).")
+            return False
 
     def track(
         self,
@@ -63,11 +78,12 @@ class Analytics:
         target: Target | None = None,
         properties: Mapping[str, PropertyValue] | None = None,
     ) -> None:
-        """Send one event now. Never raises: problems are logged to the "web_analytics" logger."""
+        """Queue one event; a background thread sends it. Never raises or blocks on the network:
+        problems are logged to the "web_analytics" logger."""
         try:
             event = self._prepare(name, user_id, target, properties)
             if event is not None and self.enabled:
-                self._send(event)
+                self._queue.add(event)
         except Exception as error:  # Analytics must never break the app.
             self._warn_once(
                 f"unexpected:{type(error).__name__}",
@@ -135,36 +151,59 @@ class Analytics:
         assert isinstance(user_id, str)
         return well_formed(user_id)
 
-    def _send(self, event: AnalyticsEvent) -> None:
+    def _send_batch(self, batch: Batch) -> SendResult:
+        """Runs on the queue's thread."""
         assert self._config is not None
-        batch: Batch = {"sent_at": _now(), "events": [event]}
         request = TransportRequest(url=self._config.batch_url, write_key=self._config.write_key, batch=batch)
         try:
             response = self._transport.send(request)
         except Exception as error:
             self._warn_once(
                 "network",
-                f"the collector couldn't be reached ({type(error).__name__}), so the event was dropped.",
+                f"the collector couldn't be reached ({type(error).__name__}), "
+                "so the batch will be sent again.",
             )
-            return
-        self._handle(response, event)
+            return SendResult("retry")
+        return self._next_step(response, batch)
 
-    def _handle(self, response: TransportResponse, event: AnalyticsEvent) -> None:
+    def _next_step(self, response: TransportResponse, batch: Batch) -> SendResult:
+        """The browser SDK's status table (schema/README.md)."""
         status = response.status
+        count = len(batch["events"])
         answered = f"the collector answered {status}"
         if status == 200:
-            _log_rejections(response.body, event)
-        elif status == 401:
-            self._stopped = True
+            _log_rejections(response.body, batch)
+            return SendResult("done")
+        if status == 401:
             self._warn_once(
                 "status:401",
-                f"{answered} (bad write key), so this Analytics() stopped sending. Check "
-                "ANALYTICS_WRITE_KEY.",
+                f"{answered} (bad write key), so this Analytics() stopped sending. "
+                "Check ANALYTICS_WRITE_KEY.",
             )
-        else:
-            # 413 for a single event, 400, 429, 5xx and any other status: this version doesn't
-            # retry, so the event is lost.
-            self._warn_once(f"status:{status}", f"{answered}, so the event was dropped.")
+            return SendResult("stop")
+        if status == 413 and count > 1:
+            return SendResult("split")
+        if status == 413:
+            self._warn_once("status:413", f"{answered} to a single event, so it was dropped.")
+            return SendResult("done", delivered=False)
+        if status == 429 or status >= 500:
+            self._warn_once(f"status:{status}", f"{answered}, so the batch will be sent again.")
+            # Only a 429 waits as long as Retry-After says; 5xx always backs off, and gives up.
+            wait = response.retry_after if status == 429 else None
+            return SendResult("retry", wait=wait)
+        # 400, and any status the contract doesn't list: resending can't fix it.
+        events = "1 event" if count == 1 else f"{count} events"
+        self._warn_once(f"status:{status}", f"{answered}, so a batch of {events} was dropped.")
+        return SendResult("done", delivered=False)
+
+
+_live: weakref.WeakSet[Analytics] = weakref.WeakSet()
+
+
+@atexit.register
+def _flush_at_exit() -> None:
+    for analytics in list(_live):
+        analytics.flush()
 
 
 def _cleaned(properties: Mapping[str, PropertyValue]) -> Properties:
@@ -176,15 +215,16 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _log_rejections(body: object, event: AnalyticsEvent) -> None:
+def _log_rejections(body: object, batch: Batch) -> None:
     """Rejected events in a 200 answer go to the debug log: the collector judged them one by one."""
     if not isinstance(body, dict) or not isinstance(body.get("rejected"), list):
         return
+    names: dict[object, str] = {event["event_id"]: event["name"] for event in batch["events"]}
     for rejection in body["rejected"]:
         if isinstance(rejection, dict):
             logger.debug(
                 "the collector rejected %s: %s (%s)",
-                event["name"],
+                names.get(rejection.get("event_id"), "an event"),
                 rejection.get("reason"),
                 rejection.get("detail"),
             )

@@ -9,6 +9,7 @@ from web_analytics.testing import MemoryTransport
 
 def sends(analytics: Analytics, transport: MemoryTransport) -> bool:
     analytics.track("job_finished")
+    analytics.flush(timeout=5)
     return len(transport.events) == 1
 
 

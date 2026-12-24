@@ -21,6 +21,7 @@ def test_shared_case(case: dict[str, Any]) -> None:
     call = case["track"]
 
     analytics.track(call["name"], target=call.get("target"), properties=call.get("properties"))
+    analytics.flush(timeout=5)
 
     expected = dict(case["expect"])
     if not expected.pop("sent"):

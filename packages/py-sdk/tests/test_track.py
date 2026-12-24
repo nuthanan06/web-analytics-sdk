@@ -12,11 +12,19 @@ from web_analytics.testing import MemoryTransport
 from .conftest import assert_matches_schema
 
 
+class FlushingAnalytics(Analytics):
+    """Flushes after each track(), so a test can look at what was sent straight away."""
+
+    def track(self, name: str, **kwargs: Any) -> None:
+        super().track(name, **kwargs)
+        self.flush(timeout=5)
+
+
 def client(transport: MemoryTransport) -> Analytics:
-    return Analytics("https://collector.test", "wk_test", transport=transport)
+    return FlushingAnalytics("https://collector.test", "wk_test", transport=transport)
 
 
-def test_sends_a_server_event_right_away() -> None:
+def test_sends_a_server_event() -> None:
     transport = MemoryTransport()
     client(transport).track(
         "email_send_failed",
@@ -139,8 +147,10 @@ def test_never_raises_when_sending_fails(caplog: pytest.LogCaptureFixture) -> No
     def fail(request: TransportRequest) -> TransportResponse:
         raise ConnectionRefusedError("refused")
 
+    analytics = Analytics("https://collector.test", "wk_test", transport=MemoryTransport(fail))
     with caplog.at_level(logging.WARNING, logger="web_analytics"):
-        client(MemoryTransport(fail)).track("job_finished")
+        analytics.track("job_finished")
+        assert not analytics.flush(timeout=0.2)
     assert "couldn't be reached (ConnectionRefusedError)" in caplog.text
 
 
@@ -152,23 +162,24 @@ def test_never_raises_on_an_unexpected_error(
     def broken(*args: object) -> None:
         raise RuntimeError("bug")
 
-    monkeypatch.setattr(analytics, "_send", broken)
+    monkeypatch.setattr(analytics, "_prepare", broken)
     with caplog.at_level(logging.WARNING, logger="web_analytics"):
         analytics.track("job_finished")
     assert "track() failed (RuntimeError)" in caplog.text
 
 
-@pytest.mark.parametrize("status", [400, 413, 429, 500, 503, 418])
-def test_a_failed_send_warns_once_and_drops_the_event(status: int, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("status", [400, 413, 418])
+def test_a_status_resending_can_t_fix_drops_the_event(status: int, caplog: pytest.LogCaptureFixture) -> None:
     transport = MemoryTransport(lambda request: TransportResponse(status))
-    analytics = client(transport)
+    analytics = Analytics("https://collector.test", "wk_test", transport=transport)
     with caplog.at_level(logging.WARNING, logger="web_analytics"):
         analytics.track("job_finished")
+        assert not analytics.flush(timeout=5)
         analytics.track("job_finished")
+        assert not analytics.flush(timeout=5)
     assert len(transport.requests) == 2
-    assert [record.getMessage() for record in caplog.records] == [
-        f"the collector answered {status}, so the event was dropped."
-    ]
+    assert len(caplog.records) == 1
+    assert f"the collector answered {status}" in caplog.text
 
 
 def test_a_401_stops_sending(caplog: pytest.LogCaptureFixture) -> None:
@@ -177,6 +188,7 @@ def test_a_401_stops_sending(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger="web_analytics"):
         analytics.track("job_finished")
         analytics.track("job_finished")
+        assert not analytics.flush(timeout=1)
     assert len(transport.requests) == 1
     assert not analytics.enabled
     assert "bad write key" in caplog.text

@@ -1,6 +1,6 @@
 [project]
 name = "web-analytics-sdk"
-version = "0.1.0"
+version = "0.2.0"
 description = "Server SDK: send outcomes only your backend knows to your own analytics collector."
 readme = "README.md"
 requires-python = ">=3.11"
