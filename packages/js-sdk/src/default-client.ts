@@ -12,10 +12,13 @@ let warnedBeforeInit = false;
 export function init(config: ClientConfig): Client {
   defaultClient?.stopAutocapture();
   // Apps calling from JavaScript may pass anything; createClient() warns about a config that isn't
-  // an object, so only an object gets the default.
+  // an object, so only an object gets the default. `??`, not a spread under the default, so an
+  // autocapture: undefined (e.g. from a missing setting) still means on.
   const given = config as unknown;
   defaultClient = createClient(
-    typeof given === "object" && given !== null ? { autocapture: true, ...config } : config,
+    typeof given === "object" && given !== null
+      ? { ...config, autocapture: config.autocapture ?? true }
+      : config,
   );
   return defaultClient;
 }
