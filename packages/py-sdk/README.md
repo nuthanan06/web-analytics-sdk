@@ -146,8 +146,8 @@ app = FastAPI(lifespan=lifespan)
 
 | Property | Value |
 | --- | --- |
-| `statement` | The SQL, cleaned (below) and cut to 1,024 characters |
-| `statement_id` | A short hash of the cleaned SQL, the same everywhere, to group by |
+| `statement` | Postgres and SQLite only: the SQL, cleaned (below) and cut to 1,024 characters |
+| `statement_id` | Postgres and SQLite only: a short hash of the cleaned SQL, the same everywhere, to group by |
 | `operation` | `select`, `insert`, `update`, `delete` or `other` |
 | `duration_ms` | How long the query ran, in whole milliseconds |
 | `row_count` | Slow only: the rows it changed, or `None` when the driver doesn't say (SQLite for a `SELECT`) |
@@ -155,10 +155,12 @@ app = FastAPI(lifespan=lifespan)
 | `caller` | The app code that ran it, as `app/routes/reports.py:42`, or `None` |
 | `suppressed` | How many reports of this statement were skipped since the last one |
 
-- **Never sent:** bound parameters, the database's error message, or literals in the SQL: any of them can hold user data. Comments are removed, string and number literals become `?`, whitespace collapses, and `IN (1, 2, 3)` or `IN (:id_1, :id_2)` becomes `IN (?)`. Placeholders (`$1`, `:name`, `%(name)s`) and names are kept. Only the first 16 KB of a statement is cleaned, so a huge one can't slow the query down.
+- **Never sent:** bound parameters, the database's error message, or literals in the SQL: any of them can hold user data. Comments are removed (nested ones too), string literals (`E'...'` and `$$...$$` included, and `"..."` on SQLite) and numbers become `?`, and whitespace collapses. Only the first 16 KB of a statement is cleaned, so a huge one can't slow the query down.
+- **Postgres and SQLite only:** the cleaning follows their SQL. For any other database (MySQL's `\'` escapes, `#` comments and `"strings"` would get through), `statement` and `statement_id` are left out; the other properties are still sent.
+- **One `statement_id` however many values:** `$1` becomes `?`, since a longer list renumbers everything after it. `IN (1, 2, 3)`, `IN (:id_1, :id_2)` and `IN ($1::INTEGER, $2::INTEGER)` become `IN (?)`, and a multi-row `VALUES (...), (...)` keeps its first row. Named placeholders (`:name`, `%(name)s`) and names are kept.
 - **`duration_ms` is the time to run the query, not to fetch every row**: reading a large result afterwards isn't counted.
 - **Fast queries cost almost nothing:** a clock read before and after. Cleaning, hashing and finding the caller only happen for a query that's reported.
-- **At most once a minute per statement:** each `statement_id` is sent at most once a minute per event, with `suppressed` counting the ones skipped, so a slow query in a loop can't flood the queue. The last 1,000 statements are remembered.
+- **At most once a minute per statement:** each statement is sent at most once a minute per event, with `suppressed` counting the ones skipped, so a slow query in a loop can't flood the queue. The last 1,000 statements are remembered.
 - **Never breaks a query:** the app always gets its own result or exception. A problem in the add-on is logged once to the `web_analytics` logger.
 - **Instrumenting twice** with the same `Analytics` doesn't send twice; the first call's `slow_ms` is kept, and the listeners go once every returned `stop` has been called.
 - `caller` is relative to the working directory, or starts after `site-packages/`; otherwise it's the file name alone, so a home directory is never sent.
