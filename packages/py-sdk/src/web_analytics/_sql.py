@@ -24,27 +24,52 @@ differ only after it share a statement_id."""
 MAX_STATEMENT_CHARS = 1024
 """The schema's limit for a string property."""
 
+DOUBLE_QUOTED_STRINGS: dict[str, bool] = {"postgresql": False, "sqlite": True}
+"""The databases (SQLAlchemy dialect names) whose SQL clean_sql() understands, and whether "..." can
+be a string there: SQLite runs WHERE email = "ada@example.com" as a string when no column has that
+name. Others, like MySQL with its backslash escapes and # comments, aren't cleaned reliably."""
+
 # One pass over the SQL. Each alternative starts with a different character, or is tried in an order
-# that settles overlaps (a word before a number, so table_2 stays whole). Unterminated strings and
-# comments run to the end instead of failing, so no input makes the scan go back over itself.
+# that settles overlaps (a word before a number, so table_2 stays whole; an E'' string before a
+# plain one). Unterminated strings and comments run to the end instead of failing, so no input makes
+# the scan go back over itself.
 _TOKEN = re.compile(
     r"""
-    (?P<comment>--[^\n]*|/\*(?:.*?\*/|.*))
-    |(?P<string>(?:[eEnNbBxXuU]&?)?'(?:[^']|'')*'?)
+    (?P<comment>--[^\n]*)
+    |(?P<block>/\*)
+    |(?P<estring>[eE]'(?:[^'\\]|\\.|'')*(?:'|\\?\Z))
+    |(?P<string>(?:[nNbBxXuU]&?)?'(?:[^']|'')*'?)
     |(?P<dollar>\$(?P<tag>[^\W\d]\w*|)\$(?:.*?\$(?P=tag)\$|.*))
-    |(?P<ident>"(?:[^"]|"")*"?|`[^`]*`?)
+    |(?P<quoted>"(?:[^"]|"")*"?)
+    |(?P<ident>`[^`]*`?)
     |(?P<cast>::)
-    |(?P<placeholder>%\(\w+\)s|%s|\$\d+|:\w+|\?)
+    |(?P<numbered>\$\d+)
+    |(?P<placeholder>%\(\w+\)s|%s|:\w+|\?)
     |(?P<word>[^\W\d]\w*)
-    |(?P<number>0[xX][0-9a-fA-F]+|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)
+    |(?P<number>\.?\d(?:[eE][+-]\d|[\w.])*)
     |(?P<space>\s+)
     |(?P<other>.)
     """,
     re.VERBOSE | re.DOTALL,
 )
-_PARAM = r"(?:\?|\$\d+|:\w+|%\(\w+\)s|%s)"
-# IN followed by two or more literals or placeholders: lists of any length group as one statement.
-_IN_LIST = re.compile(rf"\b(IN)\s*\(\s*{_PARAM}(?:\s*,\s*{_PARAM})+\s*\)", re.IGNORECASE)
+# Postgres comments nest: /* a /* b */ c */ is one comment. Counted, since a regex can't. SQLite's
+# don't, so there a little real SQL after an inner /* can go too: never more than is safe.
+_COMMENT_EDGE = re.compile(r"/\*|\*/")
+
+# After cleaning, $1 is already ?. A list item is a placeholder, maybe negative, maybe cast the way
+# SQLAlchemy's asyncpg and psycopg drivers write it: ?::INTEGER, ?::VARCHAR(?), ?::TIMESTAMP WITH TIME
+# ZONE, ?::INTEGER[].
+_PARAM = r"(?:\?|:\w+|%\(\w+\)s|%s)"
+_TYPE = r"[^\W\d]\w*(?:\s+[^\W\d]\w*)*(?:\s*\([^()]*\))?(?:\s*\[\s*\])*"
+_ITEM = rf"-?\s*{_PARAM}(?:\s*::\s*{_TYPE})?"
+# IN with a list of them, of any length, groups as one statement: IN (?). Each item is matched
+# atomically, (?>...), and the list possessively, *+: never retried another way, so an unclosed list
+# fails in linear time. With backtracking, the spaces around each comma could be split two ways per
+# item, 2^n tries.
+_IN_LIST = re.compile(rf"\b(IN)\s*\(\s*(?>{_ITEM})(?:\s*,\s*(?>{_ITEM}))*+\s*\)", re.IGNORECASE)
+# A multi-row VALUES (bulk inserts) keeps only its first row, so any number of rows groups as one.
+_ROW = r"\((?:[^()]|\([^()]*\))*\)"
+_VALUES = re.compile(rf"\b(VALUES\s*(?>{_ROW}))(?:\s*,\s*(?>{_ROW}))++", re.IGNORECASE)
 
 Operation = Literal["select", "insert", "update", "delete", "other"]
 _OPERATIONS: dict[str, Operation] = {
@@ -55,22 +80,45 @@ _OPERATIONS: dict[str, Operation] = {
 }
 
 
-def clean_sql(sql: str) -> str:
-    """The statement with comments removed, string and number literals as ?, whitespace collapsed
-    and IN lists shortened to IN (?). Placeholders and names are left as they are. Not cut to
-    MAX_STATEMENT_CHARS: statement_id hashes the whole of it first."""
+def clean_sql(sql: str, *, double_quoted_strings: bool = False) -> str:
+    """The statement with comments removed, string and number literals and $1-style placeholders as
+    ?, whitespace collapsed, IN lists shortened to IN (?) and VALUES to its first row. Names and
+    other placeholders are left as they are; "..." too, unless `double_quoted_strings` (SQLite).
+    Not cut to MAX_STATEMENT_CHARS: statement_id hashes the whole of it first."""
+    text = sql[:MAX_INPUT_CHARS]
     parts: list[str] = []
-    # Every character matches some alternative (the last is any one character), so the matches
-    # cover the whole text.
-    for match in _TOKEN.finditer(sql[:MAX_INPUT_CHARS]):
-        if match["comment"] is not None or match["space"] is not None:
+    position = 0
+    # Every character matches some alternative (the last is any one character), so the loop always
+    # moves on.
+    while position < len(text):
+        match = _TOKEN.match(text, position)
+        assert match is not None
+        kind = match.lastgroup
+        position = match.end()
+        if kind == "block":
+            position = _comment_end(text, position)
             parts.append(" ")
-        elif match["string"] is not None or match["dollar"] is not None or match["number"] is not None:
+        elif kind in ("comment", "space"):
+            parts.append(" ")
+        elif kind in ("estring", "string", "dollar", "number", "numbered") or (
+            kind == "quoted" and double_quoted_strings
+        ):
             parts.append("?")
         else:
             parts.append(match.group())
     collapsed = " ".join("".join(parts).split())
-    return _IN_LIST.sub(r"\1 (?)", collapsed)
+    return _VALUES.sub(r"\1", _IN_LIST.sub(r"\1 (?)", collapsed))
+
+
+def _comment_end(text: str, start: int) -> int:
+    """Where the /* comment whose inside starts at `start` ends, counting nested ones; the end of the
+    text if it never does."""
+    depth = 1
+    for edge in _COMMENT_EDGE.finditer(text, start):
+        depth += 1 if edge.group() == "/*" else -1
+        if depth == 0:
+            return edge.end()
+    return len(text)
 
 
 def statement_id(cleaned: str) -> str:
