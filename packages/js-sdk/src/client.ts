@@ -27,7 +27,7 @@ export interface ClientConfig {
    * Send automatic events, like page views. On by default for `init()`, off for
    * `createClient()`. Only runs in a browser.
    */
-  autocapture?: boolean;
+  autocapture?: boolean | undefined;
 }
 
 export interface TrackOptions {
