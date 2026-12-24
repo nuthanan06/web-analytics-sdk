@@ -17,3 +17,11 @@ def test_package_exposes_contract_types() -> None:
         "properties": {"error_type": "smtp_recipient_refused"},
     }
     assert event["schema_version"] == 1
+
+
+def test_version_matches_pyproject() -> None:
+    import tomllib
+    from pathlib import Path
+
+    pyproject = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    assert __version__ == pyproject["project"]["version"]

@@ -1,6 +1,6 @@
 [project]
 name = "web-analytics-sdk"
-version = "0.0.0"
+version = "0.1.0"
 description = "Server SDK: send outcomes only your backend knows to your own analytics collector."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -10,7 +10,7 @@ dependencies = ["typing_extensions>=4.13"]
 classifiers = ["Private :: Do Not Upload"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13"]
+dev = ["pytest>=8", "ruff>=0.8", "mypy>=1.13", "jsonschema>=4.23", "types-jsonschema>=4.23"]
 
 [build-system]
 requires = ["hatchling>=1.27"]

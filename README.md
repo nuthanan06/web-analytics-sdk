@@ -61,4 +61,11 @@ See [`stub-collector/README.md`](stub-collector/README.md) for its configuration
 
 ## Releasing
 
-Change `version` in `packages/js-sdk/package.json` and `SDK_VERSION` in `packages/js-sdk/src/version.ts` together (a test fails if they differ), and merge to main. Once CI passes there, the Release workflow tags the commit `v<version>` and publishes a GitHub release with notes generated from the PRs merged since the last one. Merges that don't change the version don't release anything.
+Each SDK is released on its own, when its version changes on main. Once CI passes there, the Release workflow tags the commit and publishes a GitHub release with notes generated from the PRs merged since that SDK's last release. Merges that don't change a version don't release anything.
+
+| SDK | Change together (a test fails if they differ) | Tag |
+| --- | --- | --- |
+| Browser | `version` in `packages/js-sdk/package.json` and `SDK_VERSION` in `packages/js-sdk/src/version.ts` | `v<version>` |
+| Python | `version` in `packages/py-sdk/pyproject.toml` (then run `uv lock`) and `__version__` in `packages/py-sdk/src/web_analytics/_version.py` | `py-v<version>` |
+
+`shared-tests/track-cases.json` holds `track()` cases both SDKs run, so a rule changed in one SDK and not the other fails a test.
