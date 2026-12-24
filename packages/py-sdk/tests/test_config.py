@@ -53,6 +53,7 @@ def test_missing_settings_warn_once_and_do_nothing(caplog: pytest.LogCaptureFixt
     [
         ("collector.test", "wk", "endpoint must be an http(s) URL"),
         ("ftp://collector.test", "wk", "endpoint must be an http(s) URL"),
+        ("http://[bad", "wk", "endpoint must be an http(s) URL"),
         ("https://collector.test?x=1", "wk", "can't have a query string"),
         ("undefined", "wk", "endpoint is missing"),
         ("https://collector.test", "wk_test\n", "write key has spaces, line breaks"),

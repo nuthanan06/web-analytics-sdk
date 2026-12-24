@@ -41,7 +41,10 @@ def _batch_url(endpoint: object) -> tuple[str | None, str | None]:
     """The batch URL and None, or None and what's wrong with the endpoint."""
     if _missing(endpoint):
         return None, f"endpoint is missing (set {ENDPOINT_VARIABLE} or pass endpoint=)"
-    url = urlsplit(endpoint) if isinstance(endpoint, str) else None
+    try:
+        url = urlsplit(endpoint) if isinstance(endpoint, str) else None
+    except ValueError:  # e.g. an unclosed [ in the host
+        url = None
     if url is None or url.scheme not in ("http", "https") or not url.netloc:
         return None, "endpoint must be an http(s) URL like https://collector.example.com"
     if url.query or url.fragment:
