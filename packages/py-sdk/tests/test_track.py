@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 from typing import Any
 
@@ -109,6 +110,18 @@ def test_warns_once_per_problem(caplog: pytest.LogCaptureFixture) -> None:
         for _ in range(5):
             analytics.track("BadName")
     assert len(caplog.records) == 1
+
+
+def test_rejects_a_very_long_name_quickly(caplog: pytest.LogCaptureFixture) -> None:
+    # The email search used to run on the whole name: 100,000 characters took about 10 seconds.
+    analytics = client(MemoryTransport())
+    started = time.perf_counter()
+    with caplog.at_level(logging.WARNING, logger="web_analytics"):
+        analytics.track("A" * 100_000)
+        analytics.track(f"{'a' * 60} ada.lovelace@example.com {'a' * 100_000}")
+    assert time.perf_counter() - started < 1
+    assert len(caplog.records) == 2
+    assert "ada" not in caplog.text
 
 
 def test_warnings_never_hold_an_email(caplog: pytest.LogCaptureFixture) -> None:
