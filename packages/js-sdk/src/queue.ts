@@ -42,11 +42,24 @@ export interface Queue {
    * makes no request when nothing is waiting.
    */
   flush(): Promise<void>;
+  /** Every event still waiting, the batch being sent included, and the dropped count. */
+  snapshot(): QueueSnapshot;
+  /** Take over events an earlier page load left unsent. They're sent as soon as possible. */
+  restore(saved: QueueSnapshot): void;
+}
+
+/** What a queue holds: enough to carry on where it left off. */
+export interface QueueSnapshot {
+  events: AnalyticsEvent[];
+  /** Events dropped because the queue was full, not yet reported in a delivered batch. */
+  dropped: number;
 }
 
 export interface QueueOptions {
   /** For tests: a number from 0 up to 1 that sets the jitter. */
   random?: () => number;
+  /** Called whenever the events or the dropped count change, e.g. to save them. */
+  onChange?: () => void;
 }
 
 interface Entry {
@@ -55,7 +68,10 @@ interface Entry {
   seq: number;
 }
 
-export function createQueue(send: SendBatch, { random = Math.random }: QueueOptions = {}): Queue {
+export function createQueue(
+  send: SendBatch,
+  { random = Math.random, onChange = () => undefined }: QueueOptions = {},
+): Queue {
   // The one list: events stay here, oldest first, until the collector has handled them. The
   // batch being sent, if any, is always at the front.
   const entries: Entry[] = [];
@@ -160,6 +176,7 @@ export function createQueue(send: SendBatch, { random = Math.random }: QueueOpti
         failures = 0;
         triedThrough = Math.max(triedThrough, lastSeq);
         if (result.delivered) dropped = Math.max(0, dropped - (batch.events_dropped ?? 0));
+        onChange();
         break;
       case "split":
         splits.shift();
@@ -177,24 +194,40 @@ export function createQueue(send: SendBatch, { random = Math.random }: QueueOpti
     await pump();
   }
 
+  /** Add an event at the back, dropping the oldest waiting one if the queue is full. */
+  function push(event: AnalyticsEvent): void {
+    entries.push({ event, seq: nextSeq++ });
+    if (entries.length <= MAX_QUEUED_EVENTS) return;
+    // The oldest event that isn't being sent right now.
+    entries.splice(inFlight, 1);
+    dropped++;
+    if (!warnedFull) {
+      warnedFull = true;
+      warn(
+        `more than ${String(MAX_QUEUED_EVENTS)} events are waiting, so the oldest are being dropped. The next batch the collector takes reports how many.`,
+      );
+    }
+  }
+
   return {
     add(event) {
-      entries.push({ event, seq: nextSeq++ });
-      if (entries.length > MAX_QUEUED_EVENTS) {
-        // The oldest event that isn't being sent right now.
-        entries.splice(inFlight, 1);
-        dropped++;
-        if (!warnedFull) {
-          warnedFull = true;
-          warn(
-            `more than ${String(MAX_QUEUED_EVENTS)} events are waiting, so the oldest are being dropped. The next batch the collector takes reports how many.`,
-          );
-        }
-      }
+      push(event);
+      onChange();
       if (stopped) return;
       const notDue = entries.filter((entry) => entry.seq > dueThrough).length;
       if (notDue >= BATCH_SIZE) markDue();
       else batchTimer ??= setTimeout(markDue, BATCH_DELAY_MS);
+    },
+
+    snapshot() {
+      return { events: entries.map((entry) => entry.event), dropped };
+    },
+
+    restore(saved) {
+      for (const event of saved.events) push(event);
+      dropped += saved.dropped;
+      onChange();
+      if (!stopped) markDue();
     },
 
     flush() {

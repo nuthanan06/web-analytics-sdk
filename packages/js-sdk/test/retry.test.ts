@@ -281,3 +281,44 @@ describe("a full queue", () => {
     expect(counts.slice(4).every((count) => count === 0)).toBe(true);
   });
 });
+
+describe("snapshot() and restore()", () => {
+  it("snapshot() has every waiting event, the batch being sent included, and the dropped count", async () => {
+    let finish: (result: SendResult) => void = () => undefined;
+    const queue = createQueue(() => new Promise((resolve) => (finish = resolve)));
+    for (let i = 0; i < 21; i++) queue.add(event(i));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(queue.snapshot()).toMatchObject({ dropped: 0 });
+    expect(queue.snapshot().events).toHaveLength(21);
+    finish(done);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.snapshot().events.map((e) => e.properties.n)).toEqual([20]);
+  });
+
+  it("restore() sends at once, adds the dropped count, and keeps to the limit", async () => {
+    silencedWarn();
+    const sender = scripted();
+    const queue = createQueue(sender.send);
+
+    queue.restore({
+      events: Array.from({ length: MAX_QUEUED_EVENTS + 5 }, (_, i) => event(i)),
+      dropped: 2,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(sender.batches[0]?.events_dropped).toBe(7);
+    expect(sender.batches[0]?.events[0]?.properties.n).toBe(5);
+  });
+
+  it("calls onChange when events come and go", async () => {
+    const onChange = vi.fn();
+    const queue = createQueue(scripted().send, { onChange });
+
+    queue.add(event(1));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    await queue.flush();
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(queue.snapshot().events).toHaveLength(0);
+  });
+});

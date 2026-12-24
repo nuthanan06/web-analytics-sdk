@@ -1,6 +1,6 @@
 # web-analytics-sdk (browser)
 
-Sends product events from the browser to your own collector. It queues events, sends them in batches and retries when the collector is struggling; saving unsent events and automatic events come in later versions.
+Sends product events from the browser to your own collector. It queues events, sends them in batches, retries when the collector is struggling and saves what it couldn't send for the next page load; automatic events come in a later version.
 
 ```ts
 import { flush, identify, init, reset, track } from "web-analytics-sdk";
@@ -70,7 +70,16 @@ A `debug` that isn't `true` or `false`, or an `appVersion` outside 1 to 64 chara
 - **`flush()`** sends everything queued now. Its promise resolves once every one of those events has been tried once; it doesn't wait for retries. It never rejects, and makes no request when nothing is queued.
 - **At most 1,000 events are kept.** Past that, the oldest is dropped, with one warning, and the next batches report how many in `events_dropped` until one gets a 200.
 
-Nothing is saved yet: events still queued when the page closes are lost. That comes in a later version.
+## Saving unsent events
+
+The queue is copied to `localStorage`, so events the page couldn't send are sent by the next page load:
+
+- **Saved as it changes, at most once a second**, the batch being sent included. Events stay saved until the collector answers 200.
+- **Each page load has its own key**, so tabs never overwrite each other. The key also names the endpoint and write key: events are only ever taken over by a client sending to the same collector with the same key.
+- **On start, the client takes over what earlier page loads left** and sends it straight away. An event may be sent twice (say, the reply to its first send was lost), which is safe: it keeps its `event_id`, and the collector stores it once.
+- **Storage is only a backup.** If `localStorage` is missing, blocked, full or holds something unreadable, the SDK carries on in memory and never throws; a full storage warns once.
+
+Events tracked in the last second before the page closes aren't saved yet; that comes in a later version.
 
 ## When the collector is struggling
 
