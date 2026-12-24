@@ -117,3 +117,64 @@ test("both SDKs send the right events, users and sessions", async ({ page, reque
   // Nothing else: no errors, rage clicks or slow requests in a normal visit.
   expect(events).toHaveLength(views.length + expected.length);
 });
+
+// React runs a child's effects before its parent's, so if the SDK starts in an effect of a
+// component wrapping the page, a page opened directly makes its first request before init().
+test.describe("a page opened directly reports its first request", () => {
+  test("signed out: the 401 and the failed query", async ({ page, request }) => {
+    await request.delete(`${STUB}/debug/events`);
+
+    await page.goto("/delegates");
+    await expect(page.getByText("Sign in to see delegates.")).toBeVisible();
+    await page.close({ runBeforeUnload: true });
+
+    await expect
+      .poll(async () => (await storedEvents(request)).map((e) => e.name).sort(), {
+        timeout: 20_000,
+      })
+      .toEqual(["api_request_failed", "page_viewed", "query_completed"]);
+    const events = await storedEvents(request);
+    expect(events.find((e) => e.name === "page_viewed")?.properties).toMatchObject({
+      navigation_type: "first_load",
+    });
+    expect(events.find((e) => e.name === "api_request_failed")).toMatchObject({
+      user_id: null,
+      page: "/delegates",
+      properties: { endpoint: "/api/delegates", status_code: 401 },
+    });
+    expect(events.find((e) => e.name === "query_completed")).toMatchObject({
+      user_id: null,
+      page: "/delegates",
+      properties: { query: "delegates", status: "error" },
+    });
+  });
+
+  test("signed in: the query after a refresh", async ({ page, request }) => {
+    await request.delete(`${STUB}/debug/events`);
+
+    await page.goto("/login");
+    await page.getByLabel("Username").fill("ada");
+    await page.getByLabel("Password").fill("demo");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByText("Canada (UNSC)")).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("Canada (UNSC)")).toBeVisible();
+    await page.close({ runBeforeUnload: true });
+
+    // One query after signing in, and one after the refresh.
+    const queries = async () =>
+      (await storedEvents(request)).filter((e) => e.name === "query_completed");
+    await expect.poll(async () => (await queries()).length, { timeout: 20_000 }).toBe(2);
+    expect((await queries()).map((e) => [e.user_id, e.page, e.properties.status])).toEqual([
+      ["u_ada", "/delegates", "success"],
+      ["u_ada", "/delegates", "success"],
+    ]);
+    const refreshed = (await storedEvents(request)).filter(
+      (e) => e.name === "page_viewed" && e.properties.navigation_type === "first_load",
+    );
+    expect(refreshed.map((e) => [e.page, e.user_id])).toEqual([
+      ["/login", null],
+      ["/delegates", "u_ada"],
+    ]);
+  });
+});

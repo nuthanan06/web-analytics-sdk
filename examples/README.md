@@ -37,7 +37,7 @@ Open http://localhost:3000, click around, and watch the events arrive at http://
 
 ## Test it
 
-`examples/web/e2e/app.spec.ts` clicks through the app and checks every event both SDKs sent, with the right users and sessions. Playwright starts the stub, the API and a production build of the app itself, on ports of their own (8797, 8110 and 3100), so a dev setup can keep running:
+`examples/web/e2e/app.spec.ts` clicks through the app and checks every event both SDKs sent, with the right users and sessions. It also opens `/delegates` directly, signed out and after a refresh, to check the SDK starts before the page's first request. Playwright starts the stub, the API and a production build of the app itself, on ports of their own (8797, 8110 and 3100), so a dev setup can keep running:
 
 ```sh
 npm ci                                    # the repo root
