@@ -26,6 +26,7 @@ import {
   type BatchResponse,
   type Client,
   type Transport,
+  type TransportRequest,
   type TransportResponse,
 } from "../src/index.js";
 
@@ -364,6 +365,39 @@ describe("against the stub collector in fault mode", () => {
       await second.flush();
 
       expect(await storedTimes(run, 3)).toEqual([1, 1, 1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("delivers what's queued when the page closes, with a keepalive request", async () => {
+    const page = Object.assign(new EventTarget(), { innerWidth: 1280, innerHeight: 800 });
+    vi.stubGlobal("window", page);
+    vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+    vi.stubGlobal("localStorage", fakeStorage());
+    try {
+      const requests: TransportRequest[] = [];
+      const fetching = fetchTransport();
+      const client = createClient({
+        endpoint,
+        writeKey: "wk_test",
+        transport: {
+          send(request) {
+            requests.push(request);
+            return fetching.send(request);
+          },
+        },
+      });
+      const run = trackNotes(client, 2);
+
+      page.dispatchEvent(new Event("pagehide"));
+      for (let waited = 0; (await storedTimes(run, 2)).includes(0); waited += 20) {
+        if (waited > 3000) throw new Error("the keepalive request never arrived");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+
+      expect(requests.map((request) => request.keepalive)).toEqual([true]);
+      expect(await storedTimes(run, 2)).toEqual([1, 1]);
     } finally {
       vi.unstubAllGlobals();
     }

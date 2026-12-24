@@ -7,6 +7,11 @@ export interface TransportRequest {
   /** Sent as the `X-Write-Key` header. */
   writeKey: string;
   batch: Batch;
+  /**
+   * The page is closing: send with fetch `keepalive`, so the request outlives it. Browsers cap
+   * such bodies at 64 KB, so the queue keeps them under 60 KB.
+   */
+  keepalive?: boolean;
 }
 
 /** What the collector answered. */
@@ -34,7 +39,7 @@ export function fetchTransport(fetchImpl?: typeof fetch): Transport {
   // Looked up at send time, not bound now, so a fetch polyfilled after init() is still used.
   const doFetch: typeof fetch = fetchImpl ?? ((input, init) => fetch(input, init));
   return {
-    async send({ url, writeKey, batch }) {
+    async send({ url, writeKey, batch, keepalive }) {
       const controller = new AbortController();
       const timer = setTimeout(() => {
         controller.abort(new Error(`no answer within ${String(TIMEOUT_MS / 1000)} seconds`));
@@ -45,6 +50,7 @@ export function fetchTransport(fetchImpl?: typeof fetch): Transport {
           headers: { "Content-Type": "application/json", "X-Write-Key": writeKey },
           body: JSON.stringify(batch),
           signal: controller.signal,
+          ...(keepalive ? { keepalive: true } : {}),
         });
         const body = parseJson(await response.text());
         const retryAfter = parseRetryAfter(response.headers.get("Retry-After"));
