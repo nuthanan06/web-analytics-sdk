@@ -85,6 +85,18 @@ For the app's own `fetch` calls: `api_request_failed` when the answer is 400 or 
 
 The app gets back the very promise `fetch` returned, so its own code sees no difference. Requests the app aborts aren't reported, and neither are the SDK's own.
 
+### `js_error`
+
+For uncaught errors and unhandled promise rejections:
+
+| Property | Value |
+| --- | --- |
+| `message` | The error's message, up to 1,024 characters, with any email replaced by `[email]` |
+| `source` | The script's path (no host or query string), or `null` for a rejection or an unknown script |
+| `line` | The line number, or `null` |
+
+Each distinct error (same message, source and line) is sent once per page load, and at most 20 per page load, so an error thrown in a loop can't flood the queue. The SDK only listens: the browser still logs the error and the app's own handlers still run.
+
 ## Identity, targets and sessions
 
 - **`identify(userId, traits)`** puts the user ID on every later event, and the traits in `context.traits`. The only allowed trait is `role`; others are dropped. An email, an empty ID or one over 128 characters is ignored with a warning. Identifying the same user again without traits keeps their traits.

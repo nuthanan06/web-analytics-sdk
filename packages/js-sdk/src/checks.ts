@@ -7,6 +7,11 @@ export function containsEmail(value: string): boolean {
   return EMAIL.test(value);
 }
 
+/** The string with every email in it replaced by [email]. */
+export function redactEmails(value: string): string {
+  return value.replace(new RegExp(EMAIL.source, "g"), "[email]");
+}
+
 /** A string of `min` to `max` characters. */
 export function isStringOfLength(value: unknown, min: number, max: number): value is string {
   return typeof value === "string" && value.length >= min && value.length <= max;
