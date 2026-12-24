@@ -44,6 +44,25 @@ init({
 
 The write key ends up in the bundle, which is fine: it can only add events, never read them.
 
+**In React, call `init()` before the page's effects run.** React runs a child's effects before its parent's, so `init()` in an effect of a provider that wraps the page runs after the page has made its first requests: opening or refreshing a page directly would miss their `api_request_failed` and `query_completed`. Call it from a component placed before the page instead:
+
+```tsx
+function AnalyticsSetup({ queryClient }: { queryClient: QueryClient }) {
+  useEffect(() => {
+    init({ endpoint: "...", writeKey: "..." });
+    return instrumentQueries(queryClient);
+  }, [queryClient]);
+  return null;
+}
+
+<QueryClientProvider client={queryClient}>
+  <AnalyticsSetup queryClient={queryClient} />
+  {children}
+</QueryClientProvider>;
+```
+
+`examples/web/app/providers.tsx` does this in a Next.js app.
+
 **Without a collector, the app still runs.** If the endpoint or write key is missing or unusable, `init()` logs one warning naming every problem and returns a client that does nothing, so a laptop without a `.env` file works normally and every call stays safe. The warning appears once per page, even if `init()` runs again. These turn analytics off:
 
 - a missing endpoint or write key, including an empty string or the text `"undefined"` from an unset variable in a template string

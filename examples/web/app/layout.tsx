@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Providers } from "./providers";
+import { SignOut } from "./sign-out";
 
 export const metadata = { title: "web-analytics-sdk example" };
 
@@ -20,6 +21,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <Link href="/login">Sign in</Link>
           <Link href="/delegates">Delegates</Link>
           <Link href="/reports">Reports</Link>
+          <SignOut />
         </nav>
         <Providers>{children}</Providers>
       </body>
