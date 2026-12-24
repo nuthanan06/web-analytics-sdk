@@ -81,9 +81,11 @@ function wrapFetch(): void {
 /** Report how a request ended, without touching the promise the app holds. */
 function watch(result: Promise<Response>, [input, init]: Parameters<Fetch>, started: number) {
   let request: { endpoint: string; method: string } | undefined;
+  let signal: AbortSignal | null | undefined;
   try {
     if (init && sdkRequests.has(init)) return;
     request = describe(input, init);
+    signal = signalOf(input, init);
   } catch {
     return;
   }
@@ -105,8 +107,10 @@ function watch(result: Promise<Response>, [input, init]: Parameters<Fetch>, star
       finish(response.status);
     },
     (error: unknown) => {
-      // The app cancelled it on purpose; that's not a failure.
-      if (!isAbort(error)) finish(null);
+      // The app cancelled it on purpose; that's not a failure. abort(reason) rejects with the
+      // reason rather than an AbortError, so the signal says it too. A timeout is a failure.
+      const timedOut = error instanceof Error && error.name === "TimeoutError";
+      if (!isAbort(error) && (!signal?.aborted || timedOut)) finish(null);
     },
   );
 }
@@ -124,6 +128,15 @@ function describe(
   if (endpoint === null) return undefined;
   const method = (init?.method ?? (isRequest ? input.method : "GET")).toUpperCase();
   return { endpoint, method: method.slice(0, 16) };
+}
+
+/** The signal the request was made with: init's, or else the Request's own. */
+function signalOf(
+  input: Parameters<Fetch>[0],
+  init: Parameters<Fetch>[1],
+): AbortSignal | null | undefined {
+  if (init?.signal !== undefined) return init.signal;
+  return typeof input === "object" && !(input instanceof URL) ? input.signal : undefined;
 }
 
 function isAbort(error: unknown): boolean {
