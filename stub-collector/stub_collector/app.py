@@ -10,17 +10,19 @@ import json
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
 from .judge import Accepted, judge
 
 MAX_BATCH_EVENTS = 100
 MAX_BATCH_BYTES = 500 * 1024
+VIEWER_HTML = (Path(__file__).parent / "viewer.html").read_text(encoding="utf-8")
 FAULT_STATUSES = (401, 413, 429, 500)
 
 FaultStatus = Literal[401, 413, 429, 500]
@@ -165,6 +167,11 @@ def create_app(config: StubConfig | None = None) -> FastAPI:
         return JSONResponse({"accepted": accepted, "duplicates": duplicates, "rejected": rejected})
 
     # ── Test helpers. Unauthenticated: the stub must never be deployed. ──────────────────────
+
+    @app.get("/debug", response_class=HTMLResponse)
+    async def viewer() -> HTMLResponse:
+        """A page for reading /debug/events: filter, group and search, with times in Eastern."""
+        return HTMLResponse(VIEWER_HTML)
 
     @app.get("/debug/events")
     async def list_events() -> dict[str, Any]:

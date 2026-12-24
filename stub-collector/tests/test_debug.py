@@ -24,6 +24,15 @@ def test_delete_debug_events_clears_storage_and_dedupe(
     assert post_batch(make_batch([event])).json()["accepted"] == 1
 
 
+def test_debug_page_reads_the_stored_events(client: TestClient) -> None:
+    response = client.get("/debug")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert 'fetch("/debug/events"' in response.text
+    # Event data comes from the app under test, so the page never parses it as HTML.
+    assert "innerHTML" not in response.text.replace("never innerHTML", "")
+
+
 def test_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STUB_WRITE_KEYS", "wk_a, wk_b")
     monkeypatch.setenv("STUB_KNOWN_EVENTS", "csv_exported,delegate_updated")

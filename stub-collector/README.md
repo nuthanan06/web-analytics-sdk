@@ -47,6 +47,7 @@ In tests, call `create_app(StubConfig(...))` instead.
 
 | Endpoint | Does |
 | --- | --- |
+| `GET /debug` | A page for reading the stored events and batches: search, filter by source or event, group by session, user, page or minute, with times in Eastern, UTC or your own zone. Updates every 2 seconds |
 | `GET /debug/events` | `{"events": [...], "batches": [...]}`: stored events with `received_at`, and a summary of every batch, including `events_dropped` |
 | `DELETE /debug/events` | Clears events, batches and the dedupe memory |
 | `POST /debug/fault` | `{"status": 500, "times": 2}` fails the next 2 batches, then recovers. Leave out `times` to fail until cleared. A 429 sends `Retry-After: retry_after` (default 1). |

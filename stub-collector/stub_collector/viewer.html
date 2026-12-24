@@ -1,0 +1,875 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stub collector</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff;
+        --panel: #f6f7f9;
+        --line: #e3e5e8;
+        --text: #1b1d21;
+        --muted: #6b7079;
+        --accent: #3157d5;
+        --client: #2f6f4f;
+        --client-bg: #e6f2ec;
+        --server: #7a4a12;
+        --server-bg: #f7ecdf;
+        --bad: #b42318;
+        --bad-bg: #fdecea;
+        --new: #fff7d6;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #15171a;
+          --panel: #1d2024;
+          --line: #2d3137;
+          --text: #e6e8eb;
+          --muted: #9097a1;
+          --accent: #8ea6ff;
+          --client: #8fd3ae;
+          --client-bg: #1d3328;
+          --server: #f0c08a;
+          --server-bg: #3a2b19;
+          --bad: #ff9b91;
+          --bad-bg: #3d1f1c;
+          --new: #33301f;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          13px/1.45 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--bg);
+        border-bottom: 1px solid var(--line);
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 16px;
+        flex-wrap: wrap;
+      }
+      h1 {
+        font-size: 15px;
+        margin: 0 8px 0 0;
+      }
+      .status {
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--client);
+      }
+      .dot.paused {
+        background: var(--muted);
+      }
+      .dot.down {
+        background: var(--bad);
+      }
+      .spacer {
+        flex: 1;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 4px 8px;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--panel);
+      }
+      button.danger.armed {
+        color: var(--bad);
+        border-color: var(--bad);
+      }
+      input[type="search"] {
+        width: 260px;
+      }
+      label.field {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--muted);
+      }
+      .stats {
+        display: flex;
+        gap: 20px;
+        padding: 0 16px 10px;
+        color: var(--muted);
+        flex-wrap: wrap;
+      }
+      .stats b {
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+      .stats .bad b {
+        color: var(--bad);
+      }
+      .tabs {
+        display: flex;
+        gap: 4px;
+        padding: 0 16px;
+      }
+      .tabs button {
+        border: none;
+        border-bottom: 2px solid transparent;
+        border-radius: 0;
+        padding: 6px 10px;
+        background: none;
+        color: var(--muted);
+      }
+      .tabs button.on {
+        color: var(--text);
+        border-bottom-color: var(--accent);
+      }
+      .toolbar {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        padding: 10px 16px;
+        flex-wrap: wrap;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+      }
+      .segmented {
+        display: inline-flex;
+      }
+      .segmented button {
+        border-radius: 0;
+        margin-left: -1px;
+      }
+      .segmented button:first-child {
+        border-radius: 6px 0 0 6px;
+        margin-left: 0;
+      }
+      .segmented button:last-child {
+        border-radius: 0 6px 6px 0;
+      }
+      .segmented button.on {
+        background: var(--text);
+        color: var(--bg);
+        border-color: var(--text);
+      }
+      .chips {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        padding: 8px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .chip {
+        font-family: var(--mono);
+        font-size: 12px;
+        border-radius: 999px;
+        padding: 2px 9px;
+      }
+      .chip.off {
+        opacity: 0.45;
+        text-decoration: line-through;
+      }
+      .chip span {
+        color: var(--muted);
+        margin-left: 4px;
+      }
+      main {
+        padding: 0 0 40px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th {
+        text-align: left;
+        font-weight: 500;
+        color: var(--muted);
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line);
+        white-space: nowrap;
+      }
+      td {
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      tr.event {
+        cursor: pointer;
+      }
+      tr.event:hover td {
+        background: var(--panel);
+      }
+      tr.event.fresh td {
+        animation: fresh 2.5s ease-out;
+      }
+      @keyframes fresh {
+        from {
+          background: var(--new);
+        }
+      }
+      tr.group td {
+        background: var(--panel);
+        font-weight: 600;
+        cursor: pointer;
+        user-select: none;
+      }
+      tr.group td span {
+        color: var(--muted);
+        font-weight: 400;
+        margin-left: 8px;
+      }
+      .caret {
+        display: inline-block;
+        width: 1em;
+        color: var(--muted);
+      }
+      .time {
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .time small {
+        color: var(--muted);
+      }
+      .mono {
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .badge {
+        display: inline-block;
+        font-size: 11px;
+        padding: 1px 7px;
+        border-radius: 4px;
+        font-weight: 500;
+      }
+      .badge.client {
+        color: var(--client);
+        background: var(--client-bg);
+      }
+      .badge.server {
+        color: var(--server);
+        background: var(--server-bg);
+      }
+      .badge.bad {
+        color: var(--bad);
+        background: var(--bad-bg);
+      }
+      .props {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--muted);
+        max-width: 520px;
+      }
+      .props b {
+        color: var(--text);
+        font-weight: 400;
+      }
+      tr.detail td {
+        background: var(--panel);
+        padding: 0 10px 12px 34px;
+      }
+      pre {
+        margin: 0;
+        font-family: var(--mono);
+        font-size: 12px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .detail-actions {
+        padding: 8px 0;
+        display: flex;
+        gap: 8px;
+      }
+      .empty {
+        padding: 48px 16px;
+        text-align: center;
+        color: var(--muted);
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <h1>Stub collector</h1>
+        <div class="status">
+          <span class="dot" id="dot"></span><span id="status">Loading…</span>
+        </div>
+        <div class="spacer"></div>
+        <label class="field"
+          >Times in
+          <select id="zone">
+            <option value="America/New_York">Eastern (ET)</option>
+            <option value="UTC">UTC</option>
+            <option value="local">This computer</option>
+          </select>
+        </label>
+        <button id="pause" type="button">Pause</button>
+        <button id="clear" type="button" class="danger">Clear all</button>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="tabs">
+        <button type="button" data-tab="events" class="on">Events</button>
+        <button type="button" data-tab="batches">Batches</button>
+      </div>
+    </header>
+
+    <section id="events-view">
+      <div class="toolbar">
+        <input id="search" type="search" placeholder="Search names, users, pages, properties" />
+        <div class="segmented" id="source">
+          <button type="button" data-source="all">All</button>
+          <button type="button" data-source="client">Browser</button>
+          <button type="button" data-source="server">Server</button>
+        </div>
+        <label class="field"
+          >Group by
+          <select id="group">
+            <option value="none">Nothing</option>
+            <option value="name">Event</option>
+            <option value="session_id">Session</option>
+            <option value="user_id">User</option>
+            <option value="page">Page</option>
+            <option value="source">Source</option>
+            <option value="minute">Minute</option>
+          </select>
+        </label>
+        <label class="field"
+          >Order
+          <select id="order">
+            <option value="desc">Newest first</option>
+            <option value="asc">Oldest first</option>
+          </select>
+        </label>
+        <div class="spacer"></div>
+        <button id="reset" type="button">Reset view</button>
+      </div>
+      <div class="chips" id="chips"></div>
+      <main>
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Source</th>
+              <th>Event</th>
+              <th>User</th>
+              <th>Page</th>
+              <th>Target</th>
+              <th>Properties</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="empty" id="empty" hidden></div>
+      </main>
+    </section>
+
+    <section id="batches-view" hidden>
+      <main>
+        <table>
+          <thead>
+            <tr>
+              <th>Received</th>
+              <th>Sent</th>
+              <th>Events</th>
+              <th>Accepted</th>
+              <th>Duplicates</th>
+              <th>Rejected</th>
+              <th>Reported dropped</th>
+            </tr>
+          </thead>
+          <tbody id="batch-rows"></tbody>
+        </table>
+        <div class="empty" id="batch-empty" hidden>No batches yet.</div>
+      </main>
+    </section>
+
+    <script>
+      // Everything is drawn with textContent, never innerHTML: event data comes from the app under
+      // test and could hold markup.
+      const POLL_MS = 2000;
+      const SAVED = "stub-collector-view";
+      const defaults = {
+        zone: "America/New_York",
+        source: "all",
+        group: "none",
+        order: "desc",
+        search: "",
+        hidden: [],
+        collapsed: [],
+        tab: "events",
+      };
+      const view = { ...defaults, ...JSON.parse(localStorage.getItem(SAVED) || "{}") };
+      let data = { events: [], batches: [] };
+      let lastBody = "";
+      let paused = false;
+      const expanded = new Set();
+      const seen = new Set();
+      let firstLoad = true;
+      let pointerOnTable = false;
+      let pending = false;
+
+      const $ = (id) => document.getElementById(id);
+      const save = () => localStorage.setItem(SAVED, JSON.stringify(view));
+
+      function el(tag, attrs = {}, ...children) {
+        const node = document.createElement(tag);
+        for (const [key, value] of Object.entries(attrs)) {
+          if (key === "class") node.className = value;
+          else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+          else node.setAttribute(key, value);
+        }
+        for (const child of children) {
+          if (child === null || child === undefined) continue;
+          node.append(child instanceof Node ? child : String(child));
+        }
+        return node;
+      }
+
+      function zoneOption() {
+        return view.zone === "local" ? {} : { timeZone: view.zone };
+      }
+      function formatTime(iso) {
+        if (!iso) return "";
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return iso;
+        const day = date.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          ...zoneOption(),
+        });
+        const time = date.toLocaleTimeString("en-US", {
+          hour: "numeric",
+          minute: "2-digit",
+          second: "2-digit",
+          ...zoneOption(),
+        });
+        const ms = String(date.getUTCMilliseconds()).padStart(3, "0");
+        const [clock, half] = time.split(" ");
+        return `${day}, ${clock}.${ms} ${half ?? ""}`.trim();
+      }
+      function minuteOf(iso) {
+        const date = new Date(iso);
+        const day = date.toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          ...zoneOption(),
+        });
+        const time = date.toLocaleTimeString("en-US", {
+          hour: "numeric",
+          minute: "2-digit",
+          ...zoneOption(),
+        });
+        return `${day}, ${time}`;
+      }
+      function zoneName() {
+        if (view.zone === "UTC") return "UTC";
+        const parts = new Intl.DateTimeFormat("en-US", {
+          timeZoneName: "short",
+          ...zoneOption(),
+        }).formatToParts(new Date());
+        return parts.find((part) => part.type === "timeZoneName")?.value ?? "";
+      }
+      const shortId = (id) => (id ? id.slice(0, 8) : "");
+
+      function groupKey(event) {
+        if (view.group === "minute") return minuteOf(event.timestamp);
+        const value = event[view.group];
+        if (value === null || value === undefined) {
+          return (
+            { session_id: "No session (server)", user_id: "Signed out", page: "No page (server)" }[
+              view.group
+            ] ?? "None"
+          );
+        }
+        if (view.group === "session_id") return `Session ${shortId(value)}`;
+        if (view.group === "source") return value === "client" ? "Browser" : "Server";
+        return value;
+      }
+
+      function matches(event) {
+        if (view.source !== "all" && event.source !== view.source) return false;
+        if (view.hidden.includes(event.name)) return false;
+        const query = view.search.trim().toLowerCase();
+        if (!query) return true;
+        return JSON.stringify(event).toLowerCase().includes(query);
+      }
+
+      function sorted(events) {
+        const direction = view.order === "asc" ? 1 : -1;
+        return [...events].sort(
+          (a, b) => direction * (Date.parse(a.timestamp) - Date.parse(b.timestamp)),
+        );
+      }
+
+      function propsSummary(properties) {
+        const span = el("div", { class: "props" });
+        const entries = Object.entries(properties || {});
+        if (!entries.length) return el("span", { class: "muted" }, "—");
+        entries.forEach(([key, value], index) => {
+          if (index) span.append("  ");
+          span.append(`${key}=`, el("b", {}, value === null ? "null" : String(value)));
+        });
+        return span;
+      }
+
+      function eventRow(event) {
+        const id = event.event_id;
+        const fresh = !firstLoad && !seen.has(id);
+        const target = event.target_type ? `${event.target_type}:${event.target_id}` : null;
+        const row = el(
+          "tr",
+          {
+            class: `event${fresh ? " fresh" : ""}`,
+            onclick: () => {
+              expanded.has(id) ? expanded.delete(id) : expanded.add(id);
+              render();
+            },
+          },
+          el(
+            "td",
+            { class: "time", title: `received ${formatTime(event.received_at)}` },
+            el("span", { class: "caret" }, expanded.has(id) ? "▾" : "▸"),
+            formatTime(event.timestamp),
+          ),
+          el(
+            "td",
+            {},
+            el(
+              "span",
+              { class: `badge ${event.source}` },
+              event.source === "client" ? "Browser" : "Server",
+            ),
+          ),
+          el("td", { class: "mono" }, event.name),
+          el("td", { class: "mono" }, event.user_id ?? el("span", { class: "muted" }, "—")),
+          el("td", { class: "mono" }, event.page ?? el("span", { class: "muted" }, "—")),
+          el("td", { class: "mono" }, target ?? el("span", { class: "muted" }, "—")),
+          el("td", {}, propsSummary(event.properties)),
+        );
+        const rows = [row];
+        if (expanded.has(id)) {
+          const json = JSON.stringify(event, null, 2);
+          const copy = el("button", { type: "button" }, "Copy JSON");
+          copy.addEventListener("click", async (click) => {
+            click.stopPropagation();
+            await navigator.clipboard.writeText(json);
+            copy.textContent = "Copied";
+          });
+          rows.push(
+            el(
+              "tr",
+              { class: "detail" },
+              el(
+                "td",
+                { colspan: "7" },
+                el("div", { class: "detail-actions" }, copy),
+                el("pre", {}, json),
+              ),
+            ),
+          );
+        }
+        return rows;
+      }
+
+      function renderChips() {
+        const counts = new Map();
+        for (const event of data.events) {
+          if (view.source !== "all" && event.source !== view.source) continue;
+          counts.set(event.name, (counts.get(event.name) ?? 0) + 1);
+        }
+        const chips = $("chips");
+        chips.replaceChildren();
+        chips.hidden = counts.size === 0;
+        for (const [name, count] of [...counts].sort((a, b) => a[0].localeCompare(b[0]))) {
+          const off = view.hidden.includes(name);
+          chips.append(
+            el(
+              "button",
+              {
+                type: "button",
+                class: `chip${off ? " off" : ""}`,
+                "aria-pressed": String(!off),
+                title: off ? `Show ${name} events` : `Hide ${name} events`,
+                onclick: () => {
+                  view.hidden = off
+                    ? view.hidden.filter((n) => n !== name)
+                    : [...view.hidden, name];
+                  save();
+                  render();
+                },
+              },
+              name,
+              el("span", {}, count),
+            ),
+          );
+        }
+      }
+
+      function renderEvents() {
+        const shown = sorted(data.events.filter(matches));
+        const body = $("rows");
+        body.replaceChildren();
+        const empty = $("empty");
+        empty.hidden = shown.length > 0;
+        empty.textContent = data.events.length
+          ? "No events match. Try Reset view."
+          : "No events yet. Use the app; the browser SDK sends every 5 seconds, or at once when you switch tabs.";
+        if (view.group === "none") {
+          for (const event of shown) body.append(...eventRow(event));
+        } else {
+          const groups = new Map();
+          for (const event of shown) {
+            const key = groupKey(event);
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(event);
+          }
+          for (const [key, events] of groups) {
+            const id = `${view.group}:${key}`;
+            const collapsed = view.collapsed.includes(id);
+            body.append(
+              el(
+                "tr",
+                {
+                  class: "group",
+                  onclick: () => {
+                    view.collapsed = collapsed
+                      ? view.collapsed.filter((c) => c !== id)
+                      : [...view.collapsed, id];
+                    save();
+                    render();
+                  },
+                },
+                el(
+                  "td",
+                  { colspan: "7" },
+                  el("span", { class: "caret" }, collapsed ? "▸" : "▾"),
+                  key,
+                  el("span", {}, `${events.length} event${events.length === 1 ? "" : "s"}`),
+                ),
+              ),
+            );
+            if (!collapsed) for (const event of events) body.append(...eventRow(event));
+          }
+        }
+        for (const event of data.events) seen.add(event.event_id);
+        firstLoad = false;
+      }
+
+      function renderBatches() {
+        const body = $("batch-rows");
+        body.replaceChildren();
+        $("batch-empty").hidden = data.batches.length > 0;
+        const batches = view.order === "asc" ? data.batches : [...data.batches].reverse();
+        for (const batch of batches) {
+          body.append(
+            el(
+              "tr",
+              {},
+              el("td", { class: "time" }, formatTime(batch.received_at)),
+              el("td", { class: "time muted" }, formatTime(batch.sent_at)),
+              el("td", {}, batch.event_count),
+              el("td", {}, batch.accepted),
+              el("td", { class: batch.duplicates ? "" : "muted" }, batch.duplicates),
+              el(
+                "td",
+                {},
+                batch.rejected
+                  ? el("span", { class: "badge bad" }, batch.rejected)
+                  : el("span", { class: "muted" }, 0),
+              ),
+              el("td", { class: batch.events_dropped ? "" : "muted" }, batch.events_dropped),
+            ),
+          );
+        }
+      }
+
+      function renderStats() {
+        const events = data.events;
+        const rejected = data.batches.reduce((sum, b) => sum + b.rejected, 0);
+        const dropped = data.batches.reduce((sum, b) => sum + b.events_dropped, 0);
+        const count = (key) =>
+          new Set(events.map((e) => e[key]).filter((v) => v !== null && v !== undefined)).size;
+        const stat = (label, value, bad = false) =>
+          el("div", { class: bad && value ? "bad" : "" }, el("b", {}, value), ` ${label}`);
+        $("stats").replaceChildren(
+          stat("events", events.length),
+          stat("from the browser", events.filter((e) => e.source === "client").length),
+          stat("from the server", events.filter((e) => e.source === "server").length),
+          stat("batches", data.batches.length),
+          stat("rejected", rejected, true),
+          stat("reported dropped", dropped, true),
+          stat("sessions", count("session_id")),
+          stat("users", count("user_id")),
+        );
+      }
+
+      function render() {
+        pending = false;
+        $("zone").value = view.zone;
+        $("group").value = view.group;
+        $("order").value = view.order;
+        if ($("search").value !== view.search) $("search").value = view.search;
+        for (const button of $("source").children)
+          button.classList.toggle("on", button.dataset.source === view.source);
+        for (const button of document.querySelectorAll(".tabs button")) {
+          button.classList.toggle("on", button.dataset.tab === view.tab);
+        }
+        $("events-view").hidden = view.tab !== "events";
+        $("batches-view").hidden = view.tab !== "batches";
+        renderStats();
+        renderChips();
+        renderEvents();
+        renderBatches();
+      }
+
+      function setStatus(text, state) {
+        $("status").textContent = text;
+        $("dot").className = `dot ${state}`;
+      }
+
+      async function poll() {
+        if (paused) return;
+        try {
+          const response = await fetch("/debug/events", { cache: "no-store" });
+          const body = await response.text();
+          const now = new Date().toISOString();
+          if (body !== lastBody) {
+            lastBody = body;
+            data = JSON.parse(body);
+            // Rows would move under the pointer, so wait until it leaves the table.
+            if (pointerOnTable) {
+              pending = true;
+              renderStats();
+            } else render();
+          }
+          const waiting = pending ? data.events.filter((e) => !seen.has(e.event_id)).length : 0;
+          const time = new Date(now).toLocaleTimeString("en-US", zoneOption());
+          setStatus(
+            waiting
+              ? `${waiting} new event${waiting === 1 ? "" : "s"} · shown when the pointer leaves the table`
+              : `Live · checked ${time} ${zoneName()}`,
+            "",
+          );
+        } catch {
+          setStatus("Can't reach the collector. Is it running?", "down");
+        }
+      }
+
+      $("zone").addEventListener("change", (e) => {
+        view.zone = e.target.value;
+        save();
+        render();
+        poll();
+      });
+      $("group").addEventListener("change", (e) => {
+        view.group = e.target.value;
+        save();
+        render();
+      });
+      $("order").addEventListener("change", (e) => {
+        view.order = e.target.value;
+        save();
+        render();
+      });
+      $("search").addEventListener("input", (e) => {
+        view.search = e.target.value;
+        save();
+        render();
+      });
+      $("source").addEventListener("click", (e) => {
+        const source = e.target.closest("button")?.dataset.source;
+        if (!source) return;
+        view.source = source;
+        save();
+        render();
+      });
+      for (const button of document.querySelectorAll(".tabs button")) {
+        button.addEventListener("click", () => {
+          view.tab = button.dataset.tab;
+          save();
+          render();
+        });
+      }
+      $("reset").addEventListener("click", () => {
+        Object.assign(view, { ...defaults, zone: view.zone, tab: view.tab });
+        save();
+        render();
+      });
+      $("pause").addEventListener("click", () => {
+        paused = !paused;
+        $("pause").textContent = paused ? "Resume" : "Pause";
+        if (paused) setStatus("Paused", "paused");
+        else poll();
+      });
+      // Two clicks, so a stray one can't wipe the test data.
+      let clearTimer;
+      $("clear").addEventListener("click", async () => {
+        const button = $("clear");
+        if (!button.classList.contains("armed")) {
+          button.classList.add("armed");
+          button.textContent = "Click again to clear";
+          clearTimer = setTimeout(() => {
+            button.classList.remove("armed");
+            button.textContent = "Clear all";
+          }, 3000);
+          return;
+        }
+        clearTimeout(clearTimer);
+        button.classList.remove("armed");
+        button.textContent = "Clear all";
+        await fetch("/debug/events", { method: "DELETE" });
+        expanded.clear();
+        poll();
+      });
+
+      for (const table of document.querySelectorAll("main table")) {
+        table.addEventListener("pointerenter", () => {
+          pointerOnTable = true;
+        });
+        table.addEventListener("pointerleave", () => {
+          pointerOnTable = false;
+          if (pending) {
+            render();
+            poll();
+          }
+        });
+      }
+
+      render();
+      poll();
+      setInterval(poll, POLL_MS);
+    </script>
+  </body>
+</html>
