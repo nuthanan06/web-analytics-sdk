@@ -8,6 +8,18 @@ import { track as trackOnDefaultClient } from "./default-client.js";
 
 type AnyQuery = QueryCacheNotifyEvent["query"];
 
+/**
+ * When each query's current fetch started, shared by every instrumentQueries() call. React Strict
+ * Mode stops and restarts effects, so the call that sees a fetch end can be a newer one than the
+ * call that saw it start. `completions` tells whether that fetch is still the one running.
+ */
+const fetchStarts = new WeakMap<AnyQuery, { at: number; completions: number }>();
+
+/** Fetches and setQueryData() calls that have finished for this query, from its own counters. */
+function completions(query: AnyQuery): number {
+  return query.state.dataUpdateCount + query.state.errorUpdateCount;
+}
+
 export interface InstrumentQueriesOptions {
   /** The client to send with. Defaults to the one init() set up. */
   client?: Pick<Client, "track">;
@@ -33,10 +45,13 @@ export function instrumentQueries(
     if (event.type !== "updated") return;
     const { query, action } = event;
     switch (action.type) {
-      case "fetch":
+      case "fetch": {
         // Dispatched once per fetch, as it starts; retries only dispatch "failed".
-        started.set(query, now());
+        const at = now();
+        started.set(query, at);
+        fetchStarts.set(query, { at, completions: completions(query) });
         return;
+      }
       case "success":
         // setQueryData() dispatches a manual success, even while a fetch is running.
         if (!action.manual) finish(query, "success", action.data);
@@ -66,7 +81,19 @@ export function instrumentQueries(
   };
 
   try {
-    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+    const cache = queryClient.getQueryCache();
+    // Fetches already running that an earlier call saw start, so this one can report them.
+    for (const query of cache.getAll()) {
+      const start = fetchStarts.get(query);
+      if (
+        query.state.fetchStatus === "fetching" &&
+        start &&
+        start.completions === completions(query)
+      ) {
+        started.set(query, start.at);
+      }
+    }
+    const unsubscribe = cache.subscribe((event) => {
       try {
         onEvent(event);
       } catch {
