@@ -32,6 +32,10 @@ BACKOFF_SECONDS: tuple[float, ...] = (1, 2, 4, 8, 16)
 """Waits between tries of a failing batch. After the last, the batch is dropped."""
 JITTER_SECONDS = 1.0
 """Up to this much is added to each wait, so many processes don't retry in step."""
+MIN_RETRY_AFTER_SECONDS = 1.0
+MAX_RETRY_AFTER_SECONDS = 3600.0
+"""A 429's Retry-After is kept to this range: 0 would retry with no pause while the collector asks
+for less traffic, and a huge value would overflow the thread's wait."""
 
 
 @dataclass(frozen=True)
@@ -86,19 +90,33 @@ class EventQueue:
     def _reset(self) -> None:
         """A fresh start: on creation, and in a forked child, whose copy of the parent's locks may
         be held by a thread that doesn't exist there."""
+        # Guards everything below. track(), flush() and the sender thread wait on it for changes.
         self._cond = threading.Condition()
+        # Events not yet delivered, oldest first. The batch being sent stays here until it's done.
         self._entries: list[_Entry] = []
+        # The number the next event gets; numbers only go up, so they give the events' order.
         self._next_seq = 0
+        # Every event numbered up to this is due: send it now, without waiting for a full batch.
         self._due_through = -1
+        # When the oldest event that isn't due yet was queued; it's due BATCH_DELAY_SECONDS later.
         self._first_waiting_since: float | None = None
+        # How many events at the front of _entries are being sent, so the queue limit skips them.
         self._in_flight = 0
+        # After a 413, the sizes of the next batches to try: the failed batch split in halves.
         self._splits: list[int] = []
+        # Failed tries of the current batch in a row, for backoff and for giving up.
         self._failures = 0
+        # When to try again after a failure (time.monotonic()); None when not waiting to retry.
         self._retry_at: float | None = None
+        # Events lost and not yet reported: sent as events_dropped until a batch is delivered.
         self._dropped = 0
+        # Whether the queue-full warning was already logged; it's logged once.
         self._warned_full = False
+        # True after a 401 (wrong write key): nothing more is queued or sent.
         self._stopped = False
+        # flush() calls waiting for their events to leave the queue.
         self._waiters: list[_Waiter] = []
+        # The sender thread, started by the first track() or flush() that needs it.
         self._thread: threading.Thread | None = None
 
     @property
@@ -106,6 +124,7 @@ class EventQueue:
         return self._stopped
 
     def add(self, event: AnalyticsEvent) -> None:
+        warn_full = False
         with self._cond:
             if self._stopped:
                 return
@@ -119,15 +138,18 @@ class EventQueue:
                 self._lose([lost])
                 if not self._warned_full:
                     self._warned_full = True
-                    self._warn(
-                        "queue-full",
-                        f"more than {MAX_QUEUED_EVENTS} events are waiting, so the oldest are being "
-                        "dropped. The next batch the collector takes reports how many.",
-                    )
+                    warn_full = True
             if len(self._entries) - self._due_count() >= BATCH_SIZE:
                 self._mark_due()
             self._ensure_thread()
             self._cond.notify_all()
+        # Warnings go out after the lock is released: a log handler may call track() itself.
+        if warn_full:
+            self._warn(
+                "queue-full",
+                f"more than {MAX_QUEUED_EVENTS} events are waiting, so the oldest are being "
+                "dropped. The next batch the collector takes reports how many.",
+            )
 
     def flush(self, timeout: float) -> bool:
         """Send everything queued so far, waiting up to `timeout` seconds. True if all of it was
@@ -151,7 +173,8 @@ class EventQueue:
                 self._cond.wait(remaining)
             return not waiter.lost
 
-    # Everything below runs with self._cond held, except the send itself.
+    # Everything below runs with self._cond held, except the send itself and warnings, since a log
+    # handler that calls track() would wait for the lock while the lock waits for logging.
 
     def _due_count(self) -> int:
         """How many entries are already due: they're at the front."""
@@ -213,7 +236,7 @@ class EventQueue:
                 if self._entries[0].seq > self._due_through:
                     self._mark_due()  # the oldest event waited BATCH_DELAY_SECONDS
                 due = [entry for entry in self._entries if entry.seq <= self._due_through]
-                limit = self._splits[0] if self._splits else BATCH_SIZE
+                limit = self._splits[0] if self._splits else MAX_BATCH_EVENTS
                 batch = take_batch([entry.event for entry in due[:limit]], self._dropped)
                 sent = due[: len(batch["events"])]
                 self._in_flight = len(sent)
@@ -223,10 +246,15 @@ class EventQueue:
                 result = SendResult("retry")
             with self._cond:
                 self._in_flight = 0
-                self._handle(result, sent, batch)
+                warning = self._handle(result, sent, batch)
+            # Logged before flush() callers are woken, so their warning is out when flush() returns.
+            if warning is not None:
+                self._warn(*warning)
+            with self._cond:
                 self._settle()
 
-    def _handle(self, result: SendResult, sent: list[_Entry], batch: Batch) -> None:
+    def _handle(self, result: SendResult, sent: list[_Entry], batch: Batch) -> tuple[str, str] | None:
+        """Update the queue for how a batch went; returns a warning to log once the lock is free."""
         if result.action == "split" and len(sent) == 1:
             result = SendResult("done", delivered=False)
         if result.action == "done":
@@ -246,26 +274,28 @@ class EventQueue:
             self._splits[:0] = [(half + 1) // 2, half // 2]
         elif result.action == "retry":
             if result.wait is not None:
-                self._retry_at = time.monotonic() + result.wait
-                return
+                wait = min(max(result.wait, MIN_RETRY_AFTER_SECONDS), MAX_RETRY_AFTER_SECONDS)
+                self._retry_at = time.monotonic() + wait
+                return None
             self._failures += 1
             if self._failures > len(BACKOFF_SECONDS):
                 # A server process outlives an outage, so drop this batch and go on, rather than
                 # stopping for good as a page does.
-                self._warn(
+                warning = (
                     "gave-up",
                     f"the collector failed {self._failures} times in a row, so a batch of "
                     f"{len(sent)} events was dropped.",
                 )
                 self._failures = 0
                 self._handle(SendResult("done", delivered=False), sent, batch)
-                return
+                return warning
             delay = BACKOFF_SECONDS[self._failures - 1] + random.random() * JITTER_SECONDS
             self._retry_at = time.monotonic() + delay
         elif result.action == "stop":
             self._stopped = True
             self._lose(self._entries)
             self._entries = []
+        return None
 
 
 def take_batch(
