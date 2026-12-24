@@ -1,32 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClient } from "../src/index.js";
 import { memoryTransport } from "../src/testing.js";
+import { fakeStorage } from "./fake-storage.js";
 import { expectMatchesSchema } from "./schema.js";
 
 const config = { endpoint: "https://collector.test", writeKey: "wk_test" };
 const MINUTE = 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-/** A sessionStorage stand-in: a Map behind the Storage methods the SDK uses. */
-function fakeStorage(): Storage {
-  const items = new Map<string, string>();
-  return {
-    get length() {
-      return items.size;
-    },
-    clear: () => {
-      items.clear();
-    },
-    getItem: (key) => items.get(key) ?? null,
-    key: (index) => [...items.keys()][index] ?? null,
-    removeItem: (key) => {
-      items.delete(key);
-    },
-    setItem: (key, value) => {
-      items.set(key, value);
-    },
-  };
-}
 
 /** A client that tracks one event and returns its session ID. */
 const sessionOfNextEvent = async (

@@ -3,9 +3,12 @@ import { checkConfig } from "./config.js";
 import type { EventState, Target } from "./event.js";
 import type { Batch, Rejection } from "./generated/collector.js";
 import type { Properties, Traits } from "./generated/event.js";
+import { AUTOCAPTURE_PLUGINS } from "./autocapture.js";
+import { startPlugins, type Plugin } from "./plugins.js";
 import { createSessions } from "./session.js";
+import { createQueueStore } from "./storage.js";
 import { prepareEvent } from "./prepare.js";
-import { createQueue, type SendResult } from "./queue.js";
+import { createQueue, type SendBatch, type SendResult } from "./queue.js";
 import { fetchTransport, type Transport, type TransportResponse } from "./transport.js";
 import { createWarnOncePerKey, warn, type WarnOncePerKey } from "./warn.js";
 
@@ -20,6 +23,11 @@ export interface ClientConfig {
   debug?: boolean;
   /** The app's version, sent as context.app_version. 1 to 64 characters. */
   appVersion?: string;
+  /**
+   * Send automatic events, like page views. On by default for `init()`, off for
+   * `createClient()`. Only runs in a browser.
+   */
+  autocapture?: boolean | undefined;
 }
 
 export interface TrackOptions {
@@ -48,6 +56,8 @@ export interface Client {
    * session. Events tracked before keep the user they had.
    */
   reset(): void;
+  /** Stop automatic events. `init()` calls it on the client it replaces. Tracked events still send. */
+  stopAutocapture(): void;
 }
 
 /**
@@ -59,6 +69,7 @@ export const noopClient: Client = Object.freeze({
   track: () => undefined,
   flush: () => Promise.resolve(),
   reset: () => undefined,
+  stopAutocapture: () => undefined,
 });
 
 /**
@@ -66,6 +77,11 @@ export const noopClient: Client = Object.freeze({
  * and returns `noopClient`, so the app runs normally without a collector.
  */
 export function createClient(config: ClientConfig): Client {
+  return createClientWith(config, AUTOCAPTURE_PLUGINS);
+}
+
+/** createClient(), with the plugins `autocapture: true` starts. Tests pass their own. */
+export function createClientWith(config: ClientConfig, plugins: readonly Plugin[]): Client {
   const checked = checkConfig(config);
   if (!checked) return noopClient;
 
@@ -82,9 +98,12 @@ export function createClient(config: ClientConfig): Client {
   const sessions = createSessions();
 
   /** Send one batch and say what the queue should do next. Never rejects. */
-  const sendBatch = async (batch: Batch): Promise<SendResult> => {
+  const sendBatch: SendBatch = async (batch, options) => {
     try {
-      const response = await transport.send({ url, writeKey: checked.writeKey, batch });
+      const request = { url, writeKey: checked.writeKey, batch };
+      const response = await transport.send(
+        options?.keepalive ? { ...request, keepalive: true } : request,
+      );
       if (response.status === 200 && checked.debug) logRejections(batch, response.body);
       return nextStep(response, batch, warnOnce);
     } catch (error) {
@@ -95,9 +114,22 @@ export function createClient(config: ClientConfig): Client {
       return { action: "retry" };
     }
   };
-  const queue = createQueue(sendBatch);
+  // A copy of the queue is saved, so the next page load can send what this one couldn't.
+  const store = createQueueStore(url, checked.writeKey, warnOnce);
+  const queue = createQueue(sendBatch, {
+    onChange: () => {
+      store.save(() => queue.snapshot());
+    },
+  });
+  const left = store.takeOver();
+  if (left.events.length > 0 || left.dropped > 0) queue.restore(left);
+  // When the page is hidden or closing: save everything now, then send what fits with keepalive.
+  onPageHidden(() => {
+    store.saveNow(queue.snapshot());
+    queue.sendBeforeClose();
+  });
 
-  return {
+  const client: Client = {
     identify(userId, traits) {
       if (!isStringOfLength(userId, 1, 128)) {
         warn("identify() needs a user ID of 1 to 128 characters, so it was ignored.");
@@ -140,7 +172,23 @@ export function createClient(config: ClientConfig): Client {
     },
 
     flush: () => queue.flush(),
+
+    stopAutocapture: () => {
+      stopPlugins();
+    },
   };
+
+  const stopPlugins = checked.autocapture
+    ? startPlugins(plugins, {
+        track: (name, properties, options) => {
+          client.track(name, properties, options);
+        },
+        warn: (message) => {
+          warnOnce(`plugin:${message}`, message);
+        },
+      })
+    : () => undefined;
+  return client;
 }
 
 /**
@@ -179,6 +227,19 @@ export function nextStep(
   // 400, and any status the contract doesn't list: resending can't fix it.
   warnOnce(`status:${String(status)}`, `${answered}, so a batch of ${events} was dropped.`);
   return { action: "done", delivered: false };
+}
+
+/**
+ * Run `listener` on pagehide, and whenever the page becomes hidden: the last moments a page can
+ * be relied on, since mobile browsers often discard hidden pages without firing pagehide.
+ */
+function onPageHidden(listener: () => void): void {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  window.addEventListener("pagehide", listener);
+  if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") listener();
+  });
 }
 
 function logRejections(batch: Batch, body: unknown): void {

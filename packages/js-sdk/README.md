@@ -1,6 +1,6 @@
 # web-analytics-sdk (browser)
 
-Sends product events from the browser to your own collector. It queues events, sends them in batches and retries when the collector is struggling; saving unsent events and automatic events come in later versions.
+Sends product events from the browser to your own collector. It queues events, sends them in batches, retries when the collector is struggling, sends what's left as the page closes and saves anything still unsent for the next page load; automatic events come in a later version.
 
 ```ts
 import { flush, identify, init, reset, track } from "web-analytics-sdk";
@@ -52,6 +52,14 @@ The write key ends up in the bundle, which is fine: it can only add events, neve
 
 A `debug` that isn't `true` or `false`, or an `appVersion` outside 1 to 64 characters, only warns and is ignored.
 
+## Automatic events
+
+With `autocapture` on, the SDK sends some events without any code in the app. It's on by default for `init()` and off for `createClient()`; pass `autocapture: false` to `init()` to turn it off. Nothing runs outside a browser, so server rendering is safe.
+
+Calling `init()` again (React Strict Mode runs effects twice) stops the old client's automatic events before starting the new one's. `client.stopAutocapture()` stops them on any client.
+
+The events themselves arrive in the next versions.
+
 ## Identity, targets and sessions
 
 - **`identify(userId, traits)`** puts the user ID on every later event, and the traits in `context.traits`. The only allowed trait is `role`; others are dropped. An email, an empty ID or one over 128 characters is ignored with a warning. Identifying the same user again without traits keeps their traits.
@@ -70,7 +78,23 @@ A `debug` that isn't `true` or `false`, or an `appVersion` outside 1 to 64 chara
 - **`flush()`** sends everything queued now. Its promise resolves once every one of those events has been tried once; it doesn't wait for retries. It never rejects, and makes no request when nothing is queued.
 - **At most 1,000 events are kept.** Past that, the oldest is dropped, with one warning, and the next batches report how many in `events_dropped` until one gets a 200.
 
-Nothing is saved yet: events still queued when the page closes are lost. That comes in a later version.
+## Saving unsent events
+
+The queue is copied to `localStorage`, so events the page couldn't send are sent by the next page load:
+
+- **Saved as it changes, at most once a second**, the batch being sent included. Events stay saved until the collector answers 200.
+- **Each page load has its own key**, so tabs never overwrite each other. The key also names the endpoint and write key: events are only ever taken over by a client sending to the same collector with the same key.
+- **On start, the client takes over what earlier page loads left** and sends it straight away. An event may be sent twice (say, the reply to its first send was lost), which is safe: it keeps its `event_id`, and the collector stores it once.
+- **Storage is only a backup.** If `localStorage` is missing, blocked, full or holds something unreadable, the SDK carries on in memory and never throws; a full storage warns once.
+
+## When the page closes
+
+On `pagehide`, and whenever the page becomes hidden (mobile browsers often discard hidden pages without a `pagehide`), the SDK:
+
+1. **Saves the queue at once**, without waiting for the next once-a-second save.
+2. **Sends what fits in one request with `fetch` `keepalive: true`**, so the request outlives the page: the oldest events first, in a body under 60 KB, since browsers cap keepalive bodies at 64 KB.
+
+Those events stay saved until the collector answers 200. If the page is gone before the answer, or the answer isn't a 200, the next page load sends them again; the collector stores each `event_id` once. A queue stopped by a 401 sends nothing.
 
 ## When the collector is struggling
 
