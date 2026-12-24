@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import subprocess
@@ -11,7 +12,7 @@ import threading
 import time
 import urllib.request
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
 from web_analytics import Analytics, TransportRequest, TransportResponse, _queue
@@ -26,6 +27,7 @@ Respond = Callable[[TransportRequest], TransportResponse]
 def fast_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_queue, "BACKOFF_SECONDS", (0.01, 0.01, 0.01, 0.01, 0.01))
     monkeypatch.setattr(_queue, "JITTER_SECONDS", 0.0)
+    monkeypatch.setattr(_queue, "MIN_RETRY_AFTER_SECONDS", 0.01)
 
 
 def analytics_with(respond: Respond = accept_all) -> tuple[Analytics, MemoryTransport]:
@@ -79,11 +81,29 @@ class TestBatching:
 
     def test_events_keep_their_order_and_ids_across_batches(self) -> None:
         analytics, transport = analytics_with()
-        for i in range(45):
+        for i in range(245):
             analytics.track("job_finished", properties={"i": i})
         assert analytics.flush(timeout=5)
-        assert [len(r.batch["events"]) for r in transport.requests] == [20, 20, 5]
-        assert [e["properties"]["i"] for e in transport.events] == list(range(45))
+        assert len(transport.requests) > 1
+        assert [e["properties"]["i"] for e in transport.events] == list(range(245))
+        assert len({e["event_id"] for e in transport.events}) == 245
+
+    def test_a_backlog_goes_in_batches_of_up_to_100(self) -> None:
+        gate = threading.Event()
+
+        def held(request: TransportRequest) -> TransportResponse:
+            gate.wait(5)
+            return accept_all(request)
+
+        analytics, transport = analytics_with(held)
+        analytics.track("job_finished", properties={"i": -1})
+        analytics.flush(timeout=0.05)  # starts sending it, and the collector holds the request
+        for i in range(250):
+            analytics.track("job_finished", properties={"i": i})
+        gate.set()
+        assert analytics.flush(timeout=5)
+
+        assert [len(r.batch["events"]) for r in transport.requests] == [1, 100, 100, 50]
 
 
 class TestRetries:
@@ -123,6 +143,34 @@ class TestRetries:
         analytics.track("job_finished")
         assert analytics.flush(timeout=5)
         assert sent_at[1] - sent_at[0] >= 0.3
+
+    def test_a_retry_after_of_0_still_waits(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(_queue, "MIN_RETRY_AFTER_SECONDS", 0.2)
+        sent_at: list[float] = []
+
+        def limited(request: TransportRequest) -> TransportResponse:
+            sent_at.append(time.monotonic())
+            return TransportResponse(429, retry_after=0) if len(sent_at) < 3 else accept_all(request)
+
+        analytics, _ = analytics_with(limited)
+        analytics.track("job_finished")
+        assert analytics.flush(timeout=5)
+        assert len(sent_at) == 3
+        assert all(later - earlier >= 0.2 for earlier, later in itertools.pairwise(sent_at))
+
+    def test_a_huge_retry_after_waits_at_most_the_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(_queue, "MAX_RETRY_AFTER_SECONDS", 0.1)
+        calls = 0
+
+        def limited(request: TransportRequest) -> TransportResponse:
+            nonlocal calls
+            calls += 1
+            return TransportResponse(429, retry_after=float("inf")) if calls == 1 else accept_all(request)
+
+        analytics, transport = analytics_with(limited)
+        analytics.track("job_finished")
+        assert analytics.flush(timeout=5)
+        assert len(transport.requests) == 2
 
     def test_gives_up_on_a_batch_after_six_failures_and_reports_it(
         self, caplog: pytest.LogCaptureFixture
@@ -188,6 +236,67 @@ class TestMemoryLimit:
         assert caplog.text.count("more than 1000 events are waiting") == 1
 
 
+class TrackOnWarning(logging.Handler):
+    """A log handler that calls track() from another thread for each SDK warning, as an app's
+    "report every error" handler might while another thread holds the handler's lock. That thread
+    can only finish if the warning was logged with the queue's lock free."""
+
+    def __init__(self, analytics: Analytics) -> None:
+        super().__init__(logging.WARNING)
+        self.analytics = analytics
+        self.blocked: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        tracker = threading.Thread(target=self.analytics.track, args=("warning_logged",), daemon=True)
+        tracker.start()
+        tracker.join(timeout=2)
+        if tracker.is_alive():
+            self.blocked.append(record.getMessage())
+
+
+@pytest.fixture
+def track_on_warning() -> Iterator[Callable[[Analytics], TrackOnWarning]]:
+    logger = logging.getLogger("web_analytics")
+    handlers: list[TrackOnWarning] = []
+
+    def attach(analytics: Analytics) -> TrackOnWarning:
+        handler = TrackOnWarning(analytics)
+        logger.addHandler(handler)
+        handlers.append(handler)
+        return handler
+
+    yield attach
+    for handler in handlers:
+        logger.removeHandler(handler)
+
+
+class TestWarningsAndLogHandlers:
+    def test_the_gave_up_warning_is_logged_with_the_queue_free(
+        self, track_on_warning: Callable[[Analytics], TrackOnWarning]
+    ) -> None:
+        analytics, _ = analytics_with(answers(*[503] * 6))
+        handler = track_on_warning(analytics)
+        analytics.track("job_finished")
+        assert not analytics.flush(timeout=5)
+        assert handler.blocked == []
+
+    def test_the_queue_full_warning_is_logged_with_the_queue_free(
+        self, track_on_warning: Callable[[Analytics], TrackOnWarning]
+    ) -> None:
+        gate = threading.Event()
+
+        def held(request: TransportRequest) -> TransportResponse:
+            gate.wait(5)
+            return accept_all(request)
+
+        analytics, _ = analytics_with(held)
+        handler = track_on_warning(analytics)
+        for _ in range(1001):
+            analytics.track("job_finished")
+        gate.set()
+        assert handler.blocked == []
+
+
 class TestFlush:
     def test_is_true_with_nothing_queued(self) -> None:
         analytics, _ = analytics_with()
@@ -221,18 +330,22 @@ def stored(endpoint: str, run: str) -> list[str]:
     return sorted(e["name"] for e in events if e["properties"].get("run") == run)
 
 
+def script_env(endpoint: str, run: str) -> dict[str, str]:
+    return {
+        "PYTHONPATH": str(REPO / "packages" / "py-sdk" / "src"),
+        "ANALYTICS_ENDPOINT": endpoint,
+        "ANALYTICS_WRITE_KEY": "wk_test",
+        "RUN": run,
+        # macOS crashes a forked child that looks up the system's proxy settings (Objective-C
+        # code); an explicit no_proxy skips that lookup. Linux doesn't need it.
+        "no_proxy": "*",
+    }
+
+
 def run_script(code: str, endpoint: str, run: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-c", textwrap.dedent(code)],
-        env={
-            "PYTHONPATH": str(REPO / "packages" / "py-sdk" / "src"),
-            "ANALYTICS_ENDPOINT": endpoint,
-            "ANALYTICS_WRITE_KEY": "wk_test",
-            "RUN": run,
-            # macOS crashes a forked child that looks up the system's proxy settings (Objective-C
-            # code); an explicit no_proxy skips that lookup. Linux doesn't need it.
-            "no_proxy": "*",
-        },
+        env=script_env(endpoint, run),
         capture_output=True,
         text=True,
         timeout=30,
@@ -256,6 +369,34 @@ def test_a_script_that_tracks_then_exits_sends_its_events(stub: str) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert stored(stub, run) == ["script_finished"] * 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs SIGTERM")
+def test_a_worker_stopped_by_sigterm_sends_its_events_with_the_readme_s_handler(stub: str) -> None:
+    run = uuid.uuid4().hex
+    code = """
+        import os, signal, sys, time
+        from web_analytics import Analytics
+
+        signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+        analytics = Analytics()
+        for _ in range(3):
+            analytics.track("worker_stopped", properties={"run": os.environ["RUN"]})
+        print("ready", flush=True)
+        time.sleep(30)
+    """
+    process = subprocess.Popen(
+        [sys.executable, "-c", textwrap.dedent(code)],
+        env=script_env(stub, run),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert process.stdout is not None
+    assert process.stdout.readline() == "ready\n"
+    process.terminate()
+    assert process.wait(timeout=15) == 0
+    assert stored(stub, run) == ["worker_stopped"] * 3
 
 
 @pytest.mark.skipif(not hasattr(__import__("os"), "fork"), reason="needs fork()")

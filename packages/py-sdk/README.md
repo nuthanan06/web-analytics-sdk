@@ -27,7 +27,8 @@ analytics.track(
 
 - **Settings:** `Analytics(endpoint=..., write_key=...)` takes the settings directly; arguments win over the environment. If either is missing or unusable, it logs one warning and every call does nothing, so a missing `.env` never breaks the app.
 - **`track(name, *, user_id=None, target=None, properties=None)`** queues the event and returns at once; a background thread sends it. It never raises and never waits for the network. `session_id` and `page` are always `None` on server events.
-- **`flush(timeout=10)`** blocks until everything tracked so far is sent, or `timeout` seconds pass, and returns whether all of it was delivered. It runs by itself when the process exits.
+- **One per process:** create one `Analytics()` when the app starts and reuse it. Each one that sends starts a background thread that runs until the process ends, so creating one per request slowly uses up memory.
+- **`flush(timeout=10)`** blocks until everything tracked so far is sent, or `timeout` seconds pass, and returns whether all of it was delivered. It runs by itself when the process exits normally, but not when it's stopped by a signal like `SIGTERM` (see [Exit](#exit)).
 - **`user_id`** is your app's own ID for the person, never an email. **`target`** is what was acted on: a snake_case `type` and that thing's `id`.
 
 ## What's checked
@@ -59,9 +60,37 @@ logging.getLogger("web_analytics").setLevel(logging.DEBUG)
 Each `Analytics()` has one background (daemon) thread, with the browser SDK's rules:
 
 - **Batches:** sent once 20 events are waiting or the oldest has waited 5 seconds, with up to 100 events and 500 KB per request.
-- **Retries:** a `5xx`, a `429` or a network error is retried with the same events, waiting 1, 2, 4, 8 then 16 seconds (plus up to a second of jitter); a `429` waits as long as its `Retry-After` says. After six failures in a row that batch is dropped and sending goes on. A `413` splits the batch; a single event too big is dropped. A `400` is dropped, since resending can't fix it. A `401` (wrong write key) stops that `Analytics()`.
+- **Retries:** a `5xx`, a `429` or a network error is retried with the same events, waiting 1, 2, 4, 8 then 16 seconds (plus up to a second of jitter); a `429` waits as long as its `Retry-After` says, but never less than a second or more than an hour. After six failures in a row that batch is dropped and sending goes on. A `413` splits the batch; a single event too big is dropped. A `400` is dropped, since resending can't fix it. A `401` (wrong write key) stops that `Analytics()`.
 - **Memory:** at most 1,000 events wait in memory; past that the oldest are dropped, with one warning, and the next batch the collector takes reports how many (`events_dropped`). Nothing is written to disk.
-- **Exit:** at exit, `flush()` runs for up to 10 seconds, so a script that tracks and ends sends its events.
+- **Exit:** when the process exits normally, `flush()` runs for up to 10 seconds, so a script that tracks and ends sends its events. A signal like `SIGTERM` skips it: see below.
+
+### Exit
+
+Python's exit handlers don't run when a process is stopped by `SIGTERM`, which is what most hosts send on every deploy. Events still waiting (up to 5 seconds' worth) are lost then. The SDK doesn't take over signals, since they're your app's, so call `flush()` in your server's shutdown hook. For FastAPI, which Uvicorn and Gunicorn run until `SIGTERM`, use a lifespan:
+
+```python
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    analytics.flush()
+
+
+app = FastAPI(lifespan=lifespan)
+```
+
+A worker script that runs until it's stopped needs the same. By default `SIGTERM` ends it without running `finally` blocks either, so handle the signal:
+
+```python
+import signal
+import sys
+
+signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))  # exit normally, so flush() runs
+```
 
 ### Forking servers and job queues
 
