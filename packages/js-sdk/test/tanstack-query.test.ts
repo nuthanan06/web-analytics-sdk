@@ -183,6 +183,59 @@ describe("query_completed", () => {
     expect(await completed()).toEqual([]);
   });
 
+  // React Strict Mode runs effects, stops them and runs them again, so a fetch the page starts can
+  // begin under one instrumentQueries() call and end under the next.
+  it("is sent for a fetch that started before a restart, with its whole duration", async () => {
+    const transport = memoryTransport();
+    const client = createClient({ ...config, transport });
+    const stopFirst = instrumentQueries(queryClient, { client });
+    let finish: (rows: number[]) => void = () => undefined;
+    const fetching = queryClient.query({
+      queryKey: ["delegates"],
+      queryFn: () => new Promise<number[]>((resolve) => (finish = resolve)),
+    });
+    clock += 30;
+    stopFirst();
+    stops.push(instrumentQueries(queryClient, { client }));
+
+    clock += 70;
+    finish([1, 2, 3]);
+    await fetching;
+
+    await client.flush();
+    expect(transport.events.map((event) => event.properties)).toEqual([
+      { query: "delegates", status: "success", duration_ms: 100, row_count: 3 },
+    ]);
+  });
+
+  it("isn't sent for a fetch no call saw start", async () => {
+    let finish: (rows: number[]) => void = () => undefined;
+    const fetching = queryClient.query({
+      queryKey: ["delegates"],
+      queryFn: () => new Promise<number[]>((resolve) => (finish = resolve)),
+    });
+    const { completed } = instrument();
+    finish([1]);
+    await fetching;
+    expect(await completed()).toEqual([]);
+  });
+
+  it("doesn't take the start of an earlier fetch for a later one no call saw start", async () => {
+    const stopFirst = instrumentQueries(queryClient, { client: { track: () => undefined } });
+    await queryClient.query({ queryKey: ["delegates"], queryFn: answers([1]) });
+    stopFirst();
+    let finish: (rows: number[]) => void = () => undefined;
+    const refetching = queryClient.query({
+      queryKey: ["delegates"],
+      queryFn: () => new Promise<number[]>((resolve) => (finish = resolve)),
+      staleTime: 0,
+    });
+    const { completed } = instrument();
+    finish([1, 2]);
+    await refetching;
+    expect(await completed()).toEqual([]);
+  });
+
   it("sends with the client init() set up when none is given", async () => {
     const transport = memoryTransport();
     const client = init({ ...config, transport });

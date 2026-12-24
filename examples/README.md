@@ -9,6 +9,9 @@ A small Next.js app (`web/`) with a FastAPI backend (`api/`), both sending to th
 | `/delegates` | The list loads with TanStack Query | `query_completed` (browser) |
 | `/delegates` | Click **Export CSV** | `csv_export_clicked` (browser), `csv_exported` (server) |
 | `/reports` | Click **Load report 42**: it always fails | `api_request_failed` with `endpoint: /api/reports/:id` (browser), `report_generation_failed` with target `report:42` (server) |
+| Any page | Click **Sign out** | Nothing by itself: `reset()` sends what's queued, then later browser events have no user and a new session |
+
+`init()` runs in `AnalyticsSetup`, a component placed before the page in `app/providers.tsx`, so it runs before the page's own effects. Opening or refreshing `/delegates` directly still sends its `query_completed` (and `api_request_failed` when signed out).
 
 The browser and the server agree on the user: the app passes the same user ID to `identify()` and to the backend, which passes it to `track(user_id=...)`. Server events have `session_id: null`, as the schema says.
 
