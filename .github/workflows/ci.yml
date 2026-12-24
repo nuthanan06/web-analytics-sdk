@@ -59,3 +59,43 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked mypy
       - run: uv run --locked pytest
+
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            examples/web/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+
+      # The SDK's own dependencies, which the example's linked copy resolves from the repo root.
+      - run: npm ci
+      - run: npm ci
+        working-directory: examples/web
+
+      - name: Check the example API
+        working-directory: examples/api
+        run: |
+          uv run --locked ruff format --check .
+          uv run --locked ruff check .
+          uv run --locked mypy
+      - name: Type-check the example app
+        working-directory: examples/web
+        run: npx tsc --noEmit
+
+      - run: npx playwright install --with-deps chromium
+        working-directory: examples/web
+      - name: Click through the example app and check both SDKs' events
+        working-directory: examples/web
+        run: npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: examples/web/playwright-report/
+          retention-days: 7

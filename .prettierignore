@@ -7,3 +7,5 @@ stub-collector/
 packages/py-sdk/
 *.md
 **/.next/
+**/test-results/
+**/playwright-report/
